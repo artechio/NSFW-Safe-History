@@ -53,6 +53,10 @@ async function serve(route) {
     if (url.hostname === 'www.google.com') {
         return route.fulfill({ contentType: 'text/html', body: page('<img id="challenge" src="https://www.google.com/recaptcha/img.png" width="300" height="300">') });
     }
+    if (url.pathname === '/img/tiny.png') {
+        // Arrives after the first scan, as icons often do on real pages.
+        await new Promise(resolve => setTimeout(resolve, 400));
+    }
     if (url.pathname.endsWith('.png')) {
         return route.fulfill({ contentType: 'image/png', body: assets[url.pathname] || assets['/img/big.png'] });
     }

@@ -323,7 +323,13 @@ function readyToScan(element) {
     const tag = element.tagName;
     if (tag === 'IMG') {
         if (!element.complete) {
-            element.addEventListener('load', () => consider(element), { once: true });
+            // On filtered sites it's watched (and blurred by CSS) right away; once loaded it's
+            // looked at again so icons can still be let through.
+            element.addEventListener('load', () => {
+                observer.unobserve(element);
+                delete element.dataset.nsfwWatch;
+                consider(element);
+            }, { once: true });
             return siteListed;
         }
         if (element.naturalWidth && (element.naturalWidth < MIN_IMAGE_SIZE || element.naturalHeight < MIN_IMAGE_SIZE)) {
