@@ -6,13 +6,20 @@ NSFW Safe History cleans adult sites from browsing history and blurs NSFW images
 
 - **Browsing history.** Visited URLs are read only to find and delete entries whose site matches the on-device adult-domain list or a site you added.
 - **Website content.** Images on the page, and sometimes a video poster or frame, are read only to decide whether to blur them.
-- **Settings.** Your choices (protection, auto-delete, blur strength, threshold, excluded sites, custom domains) are stored with the browser's extension storage.
+- **Settings.** Your choices (switches, blur strength, threshold, and your site lists) are stored only in local extension storage on this device. They are not synced to your browser account. Versions before 2.2 used synced storage; 2.2 moves the settings to this device and deletes the synced copy.
+- **Open tabs.** While a filtered site is open, the addresses visited in that tab are kept in temporary session storage so they can be removed again when the tab closes. This list is cleared when the browser closes.
+- **Downloads list (optional).** If you turn on “Clean the downloads list”, the browser asks for the downloads permission. The extension then reads the download list only to remove entries from filtered sites. Files are never opened, moved or deleted.
+- **Site data (optional).** If you choose to clear a filtered site's cache or data when its tab closes, the browser asks for the browsing-data permission. Only that site's data is removed.
 - **Removal counts.** The number of visits removed (today and in total) is stored only in local extension storage on this device. It never includes which sites were removed.
 - **Settings backups.** Exporting settings saves a JSON file of your switches and site lists to your computer. It contains no history.
 
 ## What leaves your device
 
-Image pixels, page contents, and browsing history are not uploaded. To classify an image, the extension may re-read it from the browser cache or from the site that already served it, without cookies. The only network request is a weekly download of a public plain-text adult-domain list from [Steven Black's porn-only hosts list](https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts). No user data is sent with that request.
+Image pixels, page contents, and browsing history are not uploaded. To classify an image, the extension reads images from the same site directly in the page. Other images may be fetched again from the site that already served them, with that site's own cookies (as the page did), so images behind a login can be checked. With Data Saver on, they are not fetched again. Nothing is sent anywhere else. The only network request is a weekly download of a public plain-text adult-domain list from [Steven Black's porn-only hosts list](https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts). No user data is sent with that request.
+
+## Reporting a wrong blur
+
+The popup's “Report it” link opens a new GitHub issue in your browser with only the site's hostname filled in. Nothing is sent unless you submit that issue yourself.
 
 ## Sharing
 

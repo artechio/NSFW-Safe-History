@@ -1,11 +1,13 @@
 img.nsfw-blur,
 video.nsfw-blur,
-iframe.nsfw-blur {
+html.nsfw-site img:not([data-nsfw-revealed]):not([data-nsfw-skip]),
+html.nsfw-site video:not([data-nsfw-revealed]):not([data-nsfw-skip]) {
     filter: blur(var(--blur-intensity, 20px)) !important;
     cursor: pointer;
     transition: filter 0.2s ease;
 }
 
-video.nsfw-blur::-webkit-media-controls {
+video.nsfw-blur::-webkit-media-controls,
+html.nsfw-site video::-webkit-media-controls {
     filter: none;
 }

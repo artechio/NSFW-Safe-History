@@ -55,3 +55,33 @@ test('historyStartTime maps today week month and all', () => {
     const month = historyStartTime('month');
     assert.ok(Date.now() - month >= 29 * 24 * 60 * 60 * 1000);
 });
+
+test('normalizeSettings handles 2.2 fields', () => {
+    const defaults = normalizeSettings({});
+    assert.deepEqual(defaults.blurDisabledSites, []);
+    assert.equal(defaults.disguiseTabs, false);
+    assert.equal(defaults.showBadge, true);
+    assert.equal(defaults.showStats, true);
+    assert.equal(defaults.siteDataOnClose, 'off');
+    assert.equal(defaults.cleanDownloads, false);
+
+    const custom = normalizeSettings({ blurDisabledSites: ['Kick.com', 'kick.com'], siteDataOnClose: 'nuke', showBadge: false });
+    assert.deepEqual(custom.blurDisabledSites, ['kick.com']);
+    assert.equal(custom.siteDataOnClose, 'off');
+    assert.equal(custom.showBadge, false);
+});
+
+test('historyScanStart never reaches back further than the lookback window', () => {
+    const { historyScanStart, ALL_TIME_LOOKBACK_MS } = require('../src/lib/settings');
+    const now = Date.now();
+    assert.equal(historyScanStart('all', now), now - ALL_TIME_LOOKBACK_MS);
+    assert.ok(historyScanStart('week', now) > now - 8 * 864e5);
+});
+
+test('blurSettingsChanged ignores bookkeeping keys', () => {
+    const { blurSettingsChanged } = require('../src/lib/settings');
+    const base = normalizeSettings({});
+    assert.equal(blurSettingsChanged(base, { ...base, lastCleanRange: 'all', lastBlocklistUpdate: 5 }), false);
+    assert.equal(blurSettingsChanged(base, { ...base, blurDisabledSites: ['kick.com'] }), true);
+    assert.equal(blurSettingsChanged(null, base), true);
+});

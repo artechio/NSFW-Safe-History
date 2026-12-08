@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
+  Alert02Icon,
   Delete02Icon,
+  Flag02Icon,
   Loading03Icon,
   Settings02Icon,
 } from "@hugeicons/core-free-icons"
@@ -26,19 +28,18 @@ import {
   getActivePage,
   getSiteStatus,
   getSettings,
+  getReportUrl,
   getStats,
+  isMobileBrowser,
+  onSettingsChanged,
+  panic,
+  setSiteBlur,
   setSiteFilter,
   updateSettings,
   type CleanRange,
+  type SiteStatus,
   type Stats,
 } from "@/lib/extension"
-
-// Mobile browsers show the popup as a full-width sheet; desktop popups size to the content.
-function isMobileBrowser() {
-  const uaData = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData
-  if (typeof uaData?.mobile === "boolean") return uaData.mobile
-  return /Android|Mobi/i.test(navigator.userAgent)
-}
 
 function formatCount(value: number) {
   return new Intl.NumberFormat().format(value)
@@ -54,6 +55,11 @@ export function PopupApp() {
   const [blurEnabled, setBlurEnabled] = useState(false)
   const [range, setRange] = useState<CleanRange>("week")
   const [stats, setStats] = useState<Stats | null>(null)
+  const [showStats, setShowStats] = useState(true)
+  const [siteBlur, setSiteBlurState] = useState(true)
+  const [aiBlur, setAiBlur] = useState(true)
+  const [confirmAll, setConfirmAll] = useState(false)
+  const [panicking, setPanicking] = useState(false)
   const version = useMemo(() => chrome.runtime.getManifest().version, [])
   const mobile = useMemo(isMobileBrowser, [])
 
@@ -66,13 +72,11 @@ export function PopupApp() {
         setEnabled(Boolean(settings.enabled))
         setBlurEnabled(Boolean(settings.blurEnabled))
         setRange(settings.lastCleanRange || "week")
-        if (!page.supported || !page.hostname) {
-          setFilterSite(false)
-          return
-        }
-        const status = await getSiteStatus(page.hostname)
+        setShowStats(settings.showStats !== false)
+        const status = await getSiteStatus(page.supported ? page.hostname : "")
         if (status.error) throw new Error(status.error)
-        setFilterSite(Boolean(status.filterActive))
+        setAiBlur(status.aiBlur !== false)
+        applyStatus(page.supported && page.hostname ? status : null)
       })
       .catch(() => toast.error("Could not load settings"))
       .finally(() => setLoading(false))
@@ -83,37 +87,39 @@ export function PopupApp() {
       .catch(() => {})
   }, [])
 
+  function applyStatus(status: SiteStatus | null) {
+    setFilterSite(Boolean(status?.filterActive))
+    setSiteBlurState(!status?.blurDisabled)
+  }
+
   useEffect(() => {
-    function onStorageChanged(
+    function onStatsChanged(
       changes: { [key: string]: chrome.storage.StorageChange },
-      area: string
+      area: string,
     ) {
-      if (area === "local" && changes.stats) {
-        getStats()
-          .then((response) => {
-            if (!response.error) setStats(response)
-          })
-          .catch(() => {})
-        return
-      }
-      if (area !== "sync") return
-      if (changes.enabled && typeof changes.enabled.newValue === "boolean") {
-        setEnabled(changes.enabled.newValue)
-      }
-      if (changes.blurEnabled && typeof changes.blurEnabled.newValue === "boolean") {
-        setBlurEnabled(changes.blurEnabled.newValue)
-      }
-      if (host && (changes.customDomains || changes.excludedSites)) {
-        getSiteStatus(host)
-          .then((status) => {
-            if (status.error) return
-            setFilterSite(Boolean(status.filterActive))
-          })
-          .catch(() => {})
-      }
+      if (area !== "local" || !changes.stats) return
+      getStats()
+        .then((response) => {
+          if (!response.error) setStats(response)
+        })
+        .catch(() => {})
     }
-    chrome.storage.onChanged.addListener(onStorageChanged)
-    return () => chrome.storage.onChanged.removeListener(onStorageChanged)
+    chrome.storage.onChanged.addListener(onStatsChanged)
+    const stopSettings = onSettingsChanged(() => {
+      getSiteStatus(host)
+        .then((status) => {
+          if (status.error) return
+          setEnabled(Boolean(status.enabled))
+          setBlurEnabled(Boolean(status.blurEnabled))
+          setShowStats(status.showStats !== false)
+          if (host) applyStatus(status)
+        })
+        .catch(() => {})
+    })
+    return () => {
+      chrome.storage.onChanged.removeListener(onStatsChanged)
+      stopSettings()
+    }
   }, [host])
 
   async function onFilterChange(checked: boolean) {
@@ -126,7 +132,7 @@ export function PopupApp() {
       const deleted = Number(status.deleted) || 0
       if (deleted > 0) {
         toast.success(
-          `Removed ${formatCount(deleted)} earlier ${deleted === 1 ? "visit" : "visits"} to this site.`
+          `Removed ${formatCount(deleted)} earlier ${deleted === 1 ? "visit" : "visits"} to this site.`,
         )
       }
     } catch {
@@ -137,6 +143,45 @@ export function PopupApp() {
       } catch {
         // ignore
       }
+    }
+  }
+
+  async function onSiteBlurChange(checked: boolean) {
+    if (!host || !pageSupported) return
+    setSiteBlurState(checked)
+    try {
+      const status = await setSiteBlur(host, checked)
+      if (status.error) throw new Error(status.error)
+      setSiteBlurState(!status.blurDisabled)
+    } catch {
+      toast.error("Could not update this site")
+    }
+  }
+
+  async function onPanic() {
+    setPanicking(true)
+    try {
+      const response = await panic()
+      if (!response?.ok) throw new Error(response?.error)
+      const closed = Number(response.closed) || 0
+      toast.success(
+        closed > 0
+          ? `Closed ${formatCount(closed)} ${closed === 1 ? "tab" : "tabs"} and cleaned today’s history.`
+          : "No filtered tabs open. Today’s history is clean.",
+      )
+    } catch {
+      toast.error("Panic didn’t finish. Try again.")
+    } finally {
+      setPanicking(false)
+    }
+  }
+
+  async function onReport() {
+    try {
+      const response = await getReportUrl(host)
+      if (response.url) await chrome.tabs.create({ url: response.url })
+    } catch {
+      toast.error("Could not open the report page")
     }
   }
 
@@ -152,19 +197,18 @@ export function PopupApp() {
   function reportClearResult(deleted: number) {
     if (deleted > 0)
       toast.success(
-        `Removed ${formatCount(deleted)} matching ${deleted === 1 ? "visit" : "visits"}.`
+        `Removed ${formatCount(deleted)} matching ${deleted === 1 ? "visit" : "visits"}.`,
       )
     else toast.message("No matching visits found for this period.")
   }
 
   async function onClear() {
-    if (range === "all") {
-      const ok = window.confirm(
-        "Remove matching visits from all time? This cannot be undone."
-      )
-      if (!ok) return
+    // window.confirm doesn't show in every mobile popup, so "All time" asks inline instead.
+    if (range === "all" && !confirmAll) {
+      setConfirmAll(true)
+      return
     }
-
+    setConfirmAll(false)
     setBusy(true)
     try {
       const response = await clearHistory(range)
@@ -189,9 +233,7 @@ export function PopupApp() {
     }
   }
 
-  const siteLabel = pageSupported
-    ? host
-    : "Filtering isn’t available on this page."
+  const siteLabel = pageSupported ? host : "Filtering isn’t available on this page."
 
   const filterDescription = !pageSupported
     ? "Open a website to change its filtering settings."
@@ -216,9 +258,7 @@ export function PopupApp() {
               className="size-8 rounded-lg"
             />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <h1 className="truncate text-sm font-semibold tracking-tight">
-                NSFW Safe History
-              </h1>
+              <h1 className="truncate text-sm font-semibold tracking-tight">NSFW Safe History</h1>
               <p
                 className="text-muted-foreground truncate text-[11px] leading-snug"
                 title={pageSupported ? host : undefined}
@@ -237,8 +277,7 @@ export function PopupApp() {
 
         {!enabled && !loading ? (
           <p className="text-muted-foreground text-[11px] leading-snug">
-            Extension is off. Automatic history removal and media blurring are
-            paused.
+            Extension is off. Automatic history removal and media blurring are paused.
           </p>
         ) : null}
 
@@ -270,14 +309,45 @@ export function PopupApp() {
               />
             </CardAction>
           </CardHeader>
+          {pageSupported && blurEnabled && enabled ? (
+            <CardContent className="flex flex-col gap-2 pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] leading-snug">Blur on this site</span>
+                <Switch
+                  size="sm"
+                  checked={siteBlur}
+                  disabled={loading}
+                  onCheckedChange={onSiteBlurChange}
+                  aria-label="Blur on this site"
+                />
+              </div>
+              {!filterSite && aiBlur ? (
+                <button
+                  type="button"
+                  onClick={onReport}
+                  className="text-muted-foreground hover:text-foreground flex items-center gap-1 self-start text-[11px] underline-offset-2 hover:underline"
+                >
+                  <HugeiconsIcon icon={Flag02Icon} className="size-3" />
+                  Something blurred by mistake? Report it
+                </button>
+              ) : null}
+            </CardContent>
+          ) : null}
+          {!aiBlur && !loading ? (
+            <CardContent className="pt-2">
+              <p className="text-muted-foreground text-[11px] leading-snug">
+                This browser can’t run the on-device model, so only sites you filter are blurred.
+              </p>
+            </CardContent>
+          ) : null}
         </Card>
 
         <Card size="sm" className="gap-2 py-2.5">
           <CardHeader className="gap-0.5">
             <CardTitle>Remove matching visits</CardTitle>
             <CardDescription>
-              Remove visits to filtered sites from the selected period. Other
-              visits stay in your history.
+              Remove visits to filtered sites from the selected period. Other visits stay in your
+              history.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2.5">
@@ -289,6 +359,7 @@ export function PopupApp() {
               value={range}
               onValueChange={(value) => {
                 if (value) setRange(value as CleanRange)
+                setConfirmAll(false)
               }}
               className="grid w-full grid-cols-2"
               disabled={busy || loading || !enabled}
@@ -322,20 +393,32 @@ export function PopupApp() {
               ) : (
                 <HugeiconsIcon icon={Delete02Icon} data-icon="inline-start" />
               )}
-              {busy ? "Removing matching visits…" : "Remove matching visits"}
+              {busy
+                ? "Removing matching visits…"
+                : confirmAll
+                  ? "Yes, remove from all time"
+                  : "Remove matching visits"}
             </Button>
+            {confirmAll ? (
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-muted-foreground text-[11px] leading-snug">
+                  This removes matching visits from all time and can’t be undone.
+                </p>
+                <Button variant="ghost" size="sm" onClick={() => setConfirmAll(false)}>
+                  Cancel
+                </Button>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
 
-        {stats ? (
+        {stats && showStats ? (
           <div className="grid grid-cols-2 gap-2" aria-label="Cleanup stats">
             <div className="bg-muted/50 flex flex-col gap-0.5 rounded-lg px-3 py-2">
               <span className="text-sm font-semibold tabular-nums">
                 {formatCount(stats.removedToday)}
               </span>
-              <span className="text-muted-foreground text-[11px] leading-snug">
-                Removed today
-              </span>
+              <span className="text-muted-foreground text-[11px] leading-snug">Removed today</span>
             </div>
             <div className="bg-muted/50 flex flex-col gap-0.5 rounded-lg px-3 py-2">
               <span className="text-sm font-semibold tabular-nums">
@@ -347,6 +430,21 @@ export function PopupApp() {
             </div>
           </div>
         ) : null}
+
+        <Button
+          variant="outline"
+          className="w-full"
+          disabled={panicking || loading || !enabled}
+          onClick={onPanic}
+          title="Close every filtered tab and clean today’s history"
+        >
+          {panicking ? (
+            <HugeiconsIcon icon={Loading03Icon} data-icon="inline-start" className="animate-spin" />
+          ) : (
+            <HugeiconsIcon icon={Alert02Icon} data-icon="inline-start" />
+          )}
+          Panic: close filtered tabs
+        </Button>
 
         <Separator />
 

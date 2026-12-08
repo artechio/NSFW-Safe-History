@@ -8,7 +8,15 @@ export type ExtensionSettings = {
   customDomains: string[]
   lastBlocklistUpdate: number
   lastCleanRange: "today" | "week" | "month" | "all"
+  blurDisabledSites: string[]
+  disguiseTabs: boolean
+  showBadge: boolean
+  showStats: boolean
+  siteDataOnClose: "off" | "cache" | "all"
+  cleanDownloads: boolean
 }
+
+export const SETTINGS_KEY = "settings"
 
 export type SiteStatus = ExtensionSettings & {
   listed?: boolean
@@ -17,6 +25,8 @@ export type SiteStatus = ExtensionSettings & {
   inIncluded?: boolean
   inExcluded?: boolean
   captchaFrame?: boolean
+  blurDisabled?: boolean
+  aiBlur?: boolean
   hostname?: string
   tabHostname?: string
   error?: string
@@ -35,7 +45,9 @@ function sendMessage<T>(message: Record<string, unknown>): Promise<T> {
 }
 
 export function getSettings() {
-  return sendMessage<ExtensionSettings & { error?: string }>({ action: "GET_SETTINGS" })
+  return sendMessage<ExtensionSettings & { error?: string }>({
+    action: "GET_SETTINGS",
+  })
 }
 
 export function getSiteStatus(hostname: string) {
@@ -62,6 +74,76 @@ export function setSiteFilter(hostname: string, enabled: boolean) {
     hostname,
     enabled,
   })
+}
+
+export function setSiteBlur(hostname: string, enabled: boolean) {
+  return sendMessage<SiteStatus>({
+    action: "SET_SITE_BLUR",
+    hostname,
+    enabled,
+  })
+}
+
+export function panic() {
+  return sendMessage<{
+    ok: boolean
+    closed?: number
+    deleted?: number
+    error?: string
+  }>({
+    action: "PANIC",
+  })
+}
+
+export function getReportUrl(hostname: string) {
+  return sendMessage<{ url?: string; error?: string }>({
+    action: "REPORT_URL",
+    hostname,
+  })
+}
+
+export type Capabilities = {
+  aiBlur: boolean
+  shortcuts: boolean
+  contextMenus: boolean
+  permissions: { downloads: boolean; browsingData: boolean }
+  error?: string
+}
+
+export function getCapabilities() {
+  return sendMessage<Capabilities>({ action: "GET_CAPABILITIES" })
+}
+
+// Optional permissions must be requested from a click in an extension page.
+export function requestPermission(permission: "downloads" | "browsingData"): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!chrome.permissions?.request) {
+      resolve(false)
+      return
+    }
+    try {
+      chrome.permissions.request({ permissions: [permission] }, (granted) => {
+        void chrome.runtime.lastError
+        resolve(Boolean(granted))
+      })
+    } catch {
+      resolve(false)
+    }
+  })
+}
+
+export function isMobileBrowser() {
+  const uaData = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData
+  if (uaData && typeof uaData.mobile === "boolean") return uaData.mobile
+  return /Android|Mobi/i.test(navigator.userAgent)
+}
+
+export function onSettingsChanged(callback: () => void) {
+  const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (area === "local" && changes[SETTINGS_KEY]) callback()
+  }
+  chrome.storage.onChanged.addListener(listener)
+  return () => chrome.storage.onChanged.removeListener(listener)
 }
 
 export type Stats = {
@@ -105,7 +187,7 @@ export function getShortcuts(): Promise<Shortcut[]> {
             name: command.name || "",
             description: command.description || "",
             shortcut: command.shortcut || "",
-          }))
+          })),
       )
     })
   })

@@ -1,9 +1,12 @@
+const { centerSquare } = require('./lib/crop');
+
+const SIZE = 224;
 let modelPromise = null;
 
 function getModel() {
     if (!modelPromise) {
         const modelUrl = chrome.runtime.getURL('assets/model/');
-        modelPromise = nsfwjs.load(modelUrl, { size: 224 }).catch(error => {
+        modelPromise = nsfwjs.load(modelUrl, { size: SIZE }).catch(error => {
             modelPromise = null;
             throw error;
         });
@@ -11,7 +14,7 @@ function getModel() {
     return modelPromise;
 }
 
-async function loadImageElement(url) {
+async function loadImage(url) {
     if (url.startsWith('data:image/')) {
         const image = new Image();
         await new Promise((resolve, reject) => {
@@ -22,7 +25,8 @@ async function loadImageElement(url) {
         return image;
     }
 
-    const response = await fetch(url, { credentials: 'omit', cache: 'force-cache' });
+    // Send the user's cookies like the page did, so images behind a login can still be checked.
+    const response = await fetch(url, { credentials: 'include', cache: 'force-cache' });
     if (!response.ok) throw new Error(`Image fetch failed (${response.status})`);
     const blob = await response.blob();
     if (blob.type && !blob.type.startsWith('image/') && blob.type !== 'application/octet-stream') {
@@ -32,22 +36,28 @@ async function loadImageElement(url) {
 }
 
 async function classifyUrl(url) {
-    const source = await loadImageElement(url);
+    const source = await loadImage(url);
+    const width = source.naturalWidth || source.width;
+    const height = source.naturalHeight || source.height;
+    const { sx, sy, size } = centerSquare(width, height);
+    if (!size) throw new Error('Empty image');
     const canvas = document.createElement('canvas');
-    canvas.width = 224;
-    canvas.height = 224;
+    canvas.width = SIZE;
+    canvas.height = SIZE;
     const context = canvas.getContext('2d', { willReadFrequently: true });
-    context.drawImage(source, 0, 0, 224, 224);
+    context.drawImage(source, sx, sy, size, size, 0, 0, SIZE, SIZE);
     if (typeof source.close === 'function') source.close();
 
     const model = await getModel();
     return model.classify(canvas, 5);
 }
 
-const port = chrome.runtime.connect({ name: 'classifier' });
-port.onMessage.addListener(message => {
-    if (!message || message.type !== 'classify') return;
-    classifyUrl(message.url)
-        .then(predictions => port.postMessage({ id: message.id, predictions }))
-        .catch(error => port.postMessage({ id: message.id, error: error.message || 'Classification failed' }));
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    // Popup and options messages to the service worker reach this page too; leave them alone.
+    if (!message || message.target !== 'offscreen' || message.type !== 'classify') return undefined;
+    if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
+    classifyUrl(String(message.url || ''))
+        .then(predictions => sendResponse({ predictions }))
+        .catch(error => sendResponse({ error: error.message || 'Classification failed' }));
+    return true;
 });

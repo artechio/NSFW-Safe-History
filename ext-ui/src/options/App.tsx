@@ -31,11 +31,15 @@ import {
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   exportSettings,
   getSettings,
   getShortcuts,
   importSettings,
+  isMobileBrowser,
+  onSettingsChanged,
+  requestPermission,
   updateBlocklist,
   updateSettings,
   type ExtensionSettings,
@@ -70,6 +74,8 @@ export function OptionsApp() {
   const [settings, setSettings] = useState<ExtensionSettings | null>(null)
   const [customDomains, setCustomDomains] = useState("")
   const [excludedSites, setExcludedSites] = useState("")
+  const [blurDisabledSites, setBlurDisabledSites] = useState("")
+  const mobile = useMemo(isMobileBrowser, [])
   const [shortcuts, setShortcuts] = useState<Shortcut[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
   const version = useMemo(() => chrome.runtime.getManifest().version, [])
@@ -79,6 +85,7 @@ export function OptionsApp() {
     setSettings(response)
     setCustomDomains((response.customDomains || []).join("\n"))
     setExcludedSites((response.excludedSites || []).join("\n"))
+    setBlurDisabledSites((response.blurDisabledSites || []).join("\n"))
   }
 
   useEffect(() => {
@@ -91,36 +98,46 @@ export function OptionsApp() {
       .catch(() => {})
   }, [])
 
-  useEffect(() => {
-    function onStorageChanged(
-      changes: { [key: string]: chrome.storage.StorageChange },
-      area: string
-    ) {
-      if (area !== "sync") return
-      if (
-        !changes.blurEnabled &&
-        !changes.excludedSites &&
-        !changes.enabled &&
-        !changes.customDomains &&
-        !changes.autoDeleteHistory &&
-        !changes.blurIntensity &&
-        !changes.nsfwThreshold &&
-        !changes.lastBlocklistUpdate
-      ) {
+  useEffect(
+    () =>
+      onSettingsChanged(() => {
+        getSettings()
+          .then((latest) => {
+            if (latest.error) return
+            // Keep unsaved text in the list boxes; refresh only the switches.
+            setSettings((current) =>
+              current
+                ? {
+                    ...latest,
+                    blurIntensity: current.blurIntensity,
+                    nsfwThreshold: current.nsfwThreshold,
+                  }
+                : latest,
+            )
+          })
+          .catch(() => {})
+      }),
+    [],
+  )
+
+  // Optional permissions are asked for only when the feature is switched on.
+  async function toggleWithPermission(
+    permission: "downloads" | "browsingData",
+    patch: Partial<ExtensionSettings>,
+    wantsPermission: boolean,
+  ) {
+    if (!settings) return
+    if (wantsPermission) {
+      const granted = await requestPermission(permission)
+      if (!granted) {
+        toast.error("Permission not granted, so this stays off")
         return
       }
-      getSettings()
-        .then(applySettings)
-        .catch(() => {})
     }
-    chrome.storage.onChanged.addListener(onStorageChanged)
-    return () => chrome.storage.onChanged.removeListener(onStorageChanged)
-  }, [])
+    await persistToggle(patch, { ...settings, ...patch })
+  }
 
-  async function persistToggle(
-    patch: Partial<ExtensionSettings>,
-    nextLocal: ExtensionSettings
-  ) {
+  async function persistToggle(patch: Partial<ExtensionSettings>, nextLocal: ExtensionSettings) {
     setSettings(nextLocal)
     try {
       const saved = await updateSettings(patch)
@@ -145,6 +162,7 @@ export function OptionsApp() {
         nsfwThreshold: Number(settings.nsfwThreshold),
         customDomains: lines(customDomains),
         excludedSites: lines(excludedSites),
+        blurDisabledSites: lines(blurDisabledSites),
       })
       if (next.error) throw new Error(next.error)
       applySettings(next)
@@ -203,7 +221,7 @@ export function OptionsApp() {
       toast.error(
         error instanceof Error && error.message
           ? `Could not import settings: ${error.message}`
-          : "Could not import settings"
+          : "Could not import settings",
       )
     } finally {
       if (fileInput.current) fileInput.current.value = ""
@@ -231,12 +249,9 @@ export function OptionsApp() {
               className="size-9 rounded-lg"
             />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <h1 className="text-lg font-semibold tracking-tight">
-                NSFW Safe History
-              </h1>
+              <h1 className="text-lg font-semibold tracking-tight">NSFW Safe History</h1>
               <p className="text-muted-foreground text-xs leading-snug">
-                Control which sites appear in your history and when to blur adult
-                content.
+                Control which sites appear in your history and when to blur adult content.
               </p>
             </div>
           </div>
@@ -277,8 +292,8 @@ export function OptionsApp() {
                     Automatically remove matching visits
                   </FieldLabel>
                   <FieldDescription>
-                    Remove visits to sites on the adult-site list and sites you
-                    add. Other visits stay in your history.
+                    Remove visits to sites on the adult-site list and sites you add. Other visits
+                    stay in your history.
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -288,8 +303,120 @@ export function OptionsApp() {
                   onCheckedChange={(checked) =>
                     persistToggle(
                       { autoDeleteHistory: checked },
-                      { ...settings, autoDeleteHistory: checked }
+                      { ...settings, autoDeleteHistory: checked },
                     )
+                  }
+                />
+              </Field>
+            </FieldGroup>
+          </CardContent>
+        </Card>
+
+        <Card size="sm" className="gap-3 py-3">
+          <CardHeader>
+            <CardTitle>Privacy</CardTitle>
+            <CardDescription>Extra ways to keep filtered sites out of sight.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <FieldGroup>
+              <Field orientation="horizontal" className="justify-between gap-4">
+                <FieldContent className="min-w-0">
+                  <FieldLabel htmlFor="disguiseTabs">Disguise filtered tabs</FieldLabel>
+                  <FieldDescription>
+                    Filtered sites show as “New Tab” with a blank icon in the tab strip.
+                  </FieldDescription>
+                </FieldContent>
+                <Switch
+                  id="disguiseTabs"
+                  className="shrink-0"
+                  checked={settings.disguiseTabs}
+                  onCheckedChange={(checked) =>
+                    persistToggle({ disguiseTabs: checked }, { ...settings, disguiseTabs: checked })
+                  }
+                />
+              </Field>
+
+              <Field orientation="horizontal" className="justify-between gap-4">
+                <FieldContent className="min-w-0">
+                  <FieldLabel htmlFor="showBadge">Mark filtered tabs on the icon</FieldLabel>
+                  <FieldDescription>
+                    Shows a small dot on the toolbar icon while a filtered site is open.
+                  </FieldDescription>
+                </FieldContent>
+                <Switch
+                  id="showBadge"
+                  className="shrink-0"
+                  checked={settings.showBadge}
+                  onCheckedChange={(checked) =>
+                    persistToggle({ showBadge: checked }, { ...settings, showBadge: checked })
+                  }
+                />
+              </Field>
+
+              <Field orientation="horizontal" className="justify-between gap-4">
+                <FieldContent className="min-w-0">
+                  <FieldLabel htmlFor="showStats">Show cleanup counts in the popup</FieldLabel>
+                  <FieldDescription>
+                    Turn off if you’d rather nobody sees how many visits were removed.
+                  </FieldDescription>
+                </FieldContent>
+                <Switch
+                  id="showStats"
+                  className="shrink-0"
+                  checked={settings.showStats}
+                  onCheckedChange={(checked) =>
+                    persistToggle({ showStats: checked }, { ...settings, showStats: checked })
+                  }
+                />
+              </Field>
+
+              <Field>
+                <FieldContent>
+                  <FieldLabel>When a filtered tab closes, also clear</FieldLabel>
+                  <FieldDescription>
+                    “Cache” removes saved images and pages. “Everything” also signs you out of that
+                    site. Asks for the “browsing data” permission.
+                  </FieldDescription>
+                </FieldContent>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  spacing={2}
+                  value={settings.siteDataOnClose}
+                  onValueChange={(value) => {
+                    if (!value) return
+                    const mode = value as ExtensionSettings["siteDataOnClose"]
+                    toggleWithPermission("browsingData", { siteDataOnClose: mode }, mode !== "off")
+                  }}
+                  className="grid w-full grid-cols-3"
+                >
+                  <ToggleGroupItem value="off" className="w-full">
+                    Nothing
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="cache" className="w-full">
+                    Cache
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="all" className="w-full">
+                    Everything
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </Field>
+
+              <Field orientation="horizontal" className="justify-between gap-4">
+                <FieldContent className="min-w-0">
+                  <FieldLabel htmlFor="cleanDownloads">Clean the downloads list</FieldLabel>
+                  <FieldDescription>
+                    Removes downloads from filtered sites from the browser’s download list. Files
+                    stay on disk. Asks for the “downloads” permission.
+                  </FieldDescription>
+                </FieldContent>
+                <Switch
+                  id="cleanDownloads"
+                  className="shrink-0"
+                  checked={settings.cleanDownloads}
+                  onCheckedChange={(checked) =>
+                    toggleWithPermission("downloads", { cleanDownloads: checked }, checked)
                   }
                 />
               </Field>
@@ -301,27 +428,22 @@ export function OptionsApp() {
           <CardHeader>
             <CardTitle>Blur adult images and videos</CardTitle>
             <CardDescription>
-              Images and videos on listed adult sites are blurred immediately.
-              Other sites are checked on your device. Includes media ads.
+              Images and videos on listed adult sites are blurred immediately. Other sites are
+              checked on your device. Includes media ads.
             </CardDescription>
             <CardAction>
               <Switch
                 id="blurEnabled"
                 checked={settings.blurEnabled}
                 onCheckedChange={(checked) =>
-                  persistToggle(
-                    { blurEnabled: checked },
-                    { ...settings, blurEnabled: checked }
-                  )
+                  persistToggle({ blurEnabled: checked }, { ...settings, blurEnabled: checked })
                 }
               />
             </CardAction>
           </CardHeader>
           <CardContent>
             <FieldGroup
-              className={
-                blurControlsDisabled ? "pointer-events-none" : undefined
-              }
+              className={blurControlsDisabled ? "pointer-events-none" : undefined}
               aria-disabled={blurControlsDisabled || undefined}
             >
               <Field>
@@ -341,9 +463,7 @@ export function OptionsApp() {
                     })
                   }
                 />
-                <FieldDescription>
-                  Higher values create a stronger blur.
-                </FieldDescription>
+                <FieldDescription>Higher values create a stronger blur.</FieldDescription>
               </Field>
 
               <Field>
@@ -365,8 +485,7 @@ export function OptionsApp() {
                   }
                 />
                 <FieldDescription>
-                  Higher values need more confidence before blurring. Range:
-                  0.50–0.95.
+                  Higher values need more confidence before blurring. Range: 0.50–0.95.
                 </FieldDescription>
               </Field>
             </FieldGroup>
@@ -377,8 +496,8 @@ export function OptionsApp() {
           <CardHeader>
             <CardTitle>Additional sites to filter</CardTitle>
             <CardDescription>
-              Apply filtering even if these sites aren’t on the adult-site list.
-              Enter one domain per line.
+              Apply filtering even if these sites aren’t on the adult-site list. Enter one domain
+              per line.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -396,8 +515,7 @@ export function OptionsApp() {
           <CardHeader>
             <CardTitle>Exceptions to the adult-site list</CardTitle>
             <CardDescription>
-              Skip filtering for these adult-list sites. Enter one hostname per
-              line.
+              Skip filtering for these adult-list sites. Enter one hostname per line.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -413,6 +531,25 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
+            <CardTitle>Don’t blur on these sites</CardTitle>
+            <CardDescription>
+              Media on these sites is never blurred. History filtering still applies. Enter one
+              hostname per line.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Textarea
+              value={blurDisabledSites}
+              onChange={(event) => setBlurDisabledSites(event.target.value)}
+              rows={4}
+              spellCheck={false}
+              placeholder="photos.example.com"
+            />
+          </CardContent>
+        </Card>
+
+        <Card size="sm" className="gap-3 py-3">
+          <CardHeader>
             <CardTitle>Adult-site list</CardTitle>
             <CardDescription>
               {settings.lastBlocklistUpdate
@@ -421,11 +558,7 @@ export function OptionsApp() {
             </CardDescription>
           </CardHeader>
           <CardFooter>
-            <Button
-              variant="outline"
-              disabled={updatingList}
-              onClick={onUpdateBlocklist}
-            >
+            <Button variant="outline" disabled={updatingList} onClick={onUpdateBlocklist}>
               {updatingList ? (
                 <HugeiconsIcon
                   icon={Loading03Icon}
@@ -440,47 +573,45 @@ export function OptionsApp() {
           </CardFooter>
         </Card>
 
-        <Card size="sm" className="gap-3 py-3">
-          <CardHeader>
-            <CardTitle>Keyboard shortcuts</CardTitle>
-            <CardDescription>
-              Work from any tab without opening the popup.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ul className="flex flex-col gap-2">
-              {shortcuts.map((shortcut) => (
-                <li
-                  key={shortcut.name}
-                  className="flex items-center justify-between gap-4 text-xs"
-                >
-                  <span>{shortcut.description}</span>
-                  <kbd className="bg-muted text-muted-foreground shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px]">
-                    {shortcut.shortcut || "Not set"}
-                  </kbd>
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-          <CardFooter>
-            <Button
-              variant="outline"
-              onClick={() =>
-                chrome.tabs.create({ url: "chrome://extensions/shortcuts" })
-              }
-            >
-              <HugeiconsIcon icon={KeyboardIcon} data-icon="inline-start" />
-              Change shortcuts
-            </Button>
-          </CardFooter>
-        </Card>
+        {mobile ? null : (
+          <Card size="sm" className="gap-3 py-3">
+            <CardHeader>
+              <CardTitle>Keyboard shortcuts</CardTitle>
+              <CardDescription>Work from any tab without opening the popup.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ul className="flex flex-col gap-2">
+                {shortcuts.map((shortcut) => (
+                  <li
+                    key={shortcut.name}
+                    className="flex items-center justify-between gap-4 text-xs"
+                  >
+                    <span>{shortcut.description}</span>
+                    <kbd className="bg-muted text-muted-foreground shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px]">
+                      {shortcut.shortcut || "Not set"}
+                    </kbd>
+                  </li>
+                ))}
+              </ul>
+            </CardContent>
+            <CardFooter>
+              <Button
+                variant="outline"
+                onClick={() => chrome.tabs.create({ url: "chrome://extensions/shortcuts" })}
+              >
+                <HugeiconsIcon icon={KeyboardIcon} data-icon="inline-start" />
+                Change shortcuts
+              </Button>
+            </CardFooter>
+          </Card>
+        )}
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
             <CardTitle>Backup</CardTitle>
             <CardDescription>
-              Save your switches and site lists to a file, or restore them on
-              another browser. Your history is never included.
+              Save your switches and site lists to a file, or restore them on another browser. Your
+              history is never included.
             </CardDescription>
           </CardHeader>
           <CardFooter className="flex flex-wrap gap-2">

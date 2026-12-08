@@ -2,10 +2,48 @@
 
 All notable changes to NSFW Safe History are documented here.
 
-## [2.1.2] — 2026-11-15
+## [2.2.0] — 2026-12-08
+
+### Added
+- **Panic** (popup button, **Alt+Shift+X**, or right-click menu): closes every tab on a filtered site and removes today’s matching visits. A blank tab is left in any window that would otherwise close
+- **Don’t blur on this site**: a switch in the popup and a list in Settings. History filtering still applies on those sites
+- **Disguise filtered tabs** (Settings → Privacy, off by default): filtered sites show as “New Tab” with a blank icon in the tab strip
+- **Clean up after a filtered tab closes**: visits from that tab are removed again once it closes or moves to another site. You can also clear that site’s cache, or everything including sign-in, when its last tab closes (asks for the optional “browsing data” permission)
+- **Clean the downloads list** (optional “downloads” permission): downloads from filtered sites are removed from the browser’s download list. Files stay on disk
+- Right-click menu: filter or unfilter this site, turn blur on or off for this site, and panic
+- Settings to hide the toolbar dot and the cleanup counts in the popup
+- “Something blurred by mistake? Report it” link in the popup. It opens a GitHub issue with only the site’s hostname filled in
+- Media inside web components (open shadow roots) and in `about:blank` ad frames is now checked
+- Playing videos on ordinary sites are checked again now and then (after 5s, 15s, 45s, then every 2 minutes), not just once
+- End-to-end tests that load the built extension in Chromium, run in CI
+
+### Changed
+- **Settings are now stored only on this device.** Up to 2.1 they were kept in synced storage, so your site lists went to your browser account. They move over automatically the first time 2.2 runs, and the synced copy is deleted
+- Filtered sites are blurred from the first paint: the script now starts before the page loads, and listed sites use one stylesheet rule instead of marking each image
+- The model now looks at a centred square of each image instead of a squashed copy, which makes it more accurate on wide or tall images
+- Images from the same site and `blob:` images are read in the page, so they aren’t downloaded a second time. Other images are fetched with the site’s cookies, so images behind a login are checked too
+- Images smaller than 96px on screen are skipped on ordinary sites (avatars, emoji, icons)
+- With Data Saver on, ordinary sites’ images are not downloaded again for checking
+- The model stays loaded between checks and unloads after 5 idle minutes. Up to two images are checked at the same time
+- The toolbar badge, popup and settings react only to the changes they need. Changing blur strength no longer rescans every open page
+- On mobile browsers (Edge for Android), the popup fills the sheet’s full width, and Settings hides the keyboard-shortcut section
 
 ### Fixed
-- On mobile browsers (Edge for Android), the popup now fills the sheet's full width instead of a fixed 360px column. Desktop popups keep their size
+- After you revealed a blurred image, the next click on it was swallowed, and the image’s own tooltip was replaced for good. Revealing now takes exactly one click, and the tooltip comes back
+- “All time” cleanup walked week by week back to 1970 (about 2,900 history queries). It now stops at 400 days, the longest Chromium keeps history
+- If a check failed (for example, the service worker restarted), that image was never checked again on the page. Failed checks are now retried twice
+- A revealed image stayed revealed after the page swapped in a different picture
+- Captured video frames filled the result cache and pushed real entries out
+- The per-page list of images waiting for a result was never emptied
+- Any change in settings made every open page scan all its images again
+- Web pages could send privileged messages (change settings, clear history) through the content-script channel. Only the extension’s own pages can now
+- Images inside captcha frames hosted on a big site’s path (for example `google.com/recaptcha`) could be blurred on filtered sites
+- `package.json` still had placeholder repository and author fields
+
+### Known limits
+- CSS background images and `<canvas>` drawings aren’t checked
+- Closed shadow roots can’t be reached by extensions
+- Clearing a site’s data when its tab closes can also remove that tab from “Recently closed”
 
 ## [2.1.1] — 2026-11-14
 

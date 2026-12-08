@@ -1,5 +1,9 @@
 const { normalizeDomain } = require('./domains');
 
+const SETTINGS_KEY = 'settings';
+
+const SITE_DATA_MODES = ['off', 'cache', 'all'];
+
 const DEFAULT_SETTINGS = {
     enabled: true,
     autoDeleteHistory: true,
@@ -8,6 +12,12 @@ const DEFAULT_SETTINGS = {
     nsfwThreshold: 0.7,
     excludedSites: [],
     customDomains: [],
+    blurDisabledSites: [],
+    disguiseTabs: false,
+    showBadge: true,
+    showStats: true,
+    siteDataOnClose: 'off',
+    cleanDownloads: false,
     lastBlocklistUpdate: 0,
     lastCleanRange: 'week'
 };
@@ -18,6 +28,12 @@ const CLEAN_RANGES = {
     month: 30,
     all: 0
 };
+
+// Chromium keeps about 90 days of history; scanning further back only wastes thousands of queries.
+const ALL_TIME_LOOKBACK_MS = 400 * 24 * 60 * 60 * 1000;
+
+// Changes to these keys alter what content scripts blur, so only they trigger a rescan.
+const BLUR_KEYS = ['enabled', 'blurEnabled', 'nsfwThreshold', 'customDomains', 'excludedSites', 'blurDisabledSites', 'disguiseTabs'];
 
 function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -55,6 +71,12 @@ function normalizeSettings(raw) {
         nsfwThreshold: clamp(Number.isFinite(nsfwThreshold) ? nsfwThreshold : DEFAULT_SETTINGS.nsfwThreshold, 0.5, 0.95),
         excludedSites: uniqueDomains(source.excludedSites),
         customDomains: uniqueDomains(source.customDomains),
+        blurDisabledSites: uniqueDomains(source.blurDisabledSites),
+        disguiseTabs: source.disguiseTabs === true,
+        showBadge: source.showBadge !== false,
+        showStats: source.showStats !== false,
+        siteDataOnClose: SITE_DATA_MODES.includes(source.siteDataOnClose) ? source.siteDataOnClose : DEFAULT_SETTINGS.siteDataOnClose,
+        cleanDownloads: source.cleanDownloads === true,
         lastBlocklistUpdate: Number(source.lastBlocklistUpdate) || 0,
         lastCleanRange: normalizeCleanRange(source.lastCleanRange)
     };
@@ -72,10 +94,24 @@ function historyStartTime(range) {
     return Date.now() - days * 24 * 60 * 60 * 1000;
 }
 
+function historyScanStart(range, now = Date.now()) {
+    return Math.max(historyStartTime(range), now - ALL_TIME_LOOKBACK_MS);
+}
+
+function blurSettingsChanged(previous, next) {
+    if (!previous || !next) return true;
+    return BLUR_KEYS.some(key => JSON.stringify(previous[key]) !== JSON.stringify(next[key]));
+}
+
 module.exports = {
+    SETTINGS_KEY,
+    SITE_DATA_MODES,
     DEFAULT_SETTINGS,
     CLEAN_RANGES,
+    ALL_TIME_LOOKBACK_MS,
     normalizeSettings,
     normalizeCleanRange,
-    historyStartTime
+    historyStartTime,
+    historyScanStart,
+    blurSettingsChanged
 };

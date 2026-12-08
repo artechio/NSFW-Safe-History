@@ -6,7 +6,8 @@ module.exports = {
   devtool: false,
   entry: {
     background: './src/background.js',
-    contentScript: './src/contentScript.js'
+    contentScript: './src/contentScript.js',
+    offscreen: './src/offscreen.js'
   },
   output: {
     path: path.resolve(__dirname, 'dist'),
@@ -22,7 +23,6 @@ module.exports = {
       patterns: [
         { from: 'manifest.json', to: 'manifest.json' },
         { from: 'offscreen.html', to: 'offscreen.html' },
-        { from: 'src/offscreen.js', to: 'offscreen.js' },
         { from: 'content.css', to: 'content.css' },
         { from: 'assets', to: 'assets' },
         { from: 'node_modules/nsfwjs/dist/browser/nsfwjs.min.js', to: 'assets/vendor/nsfwjs.min.js' }

@@ -9,6 +9,12 @@ const BACKUP_KEYS = [
     'nsfwThreshold',
     'excludedSites',
     'customDomains',
+    'blurDisabledSites',
+    'disguiseTabs',
+    'showBadge',
+    'showStats',
+    'siteDataOnClose',
+    'cleanDownloads',
     'lastCleanRange'
 ];
 

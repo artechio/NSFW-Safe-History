@@ -30,3 +30,11 @@ test('parseBackup rejects foreign files', () => {
     assert.throws(() => parseBackup('not json'), /valid JSON/);
     assert.throws(() => parseBackup({ settings: {} }), /Not an NSFW Safe History backup/);
 });
+
+test('backup carries 2.2 settings', () => {
+    const backup = exportSettings({ blurDisabledSites: ['kick.com'], disguiseTabs: true, siteDataOnClose: 'cache' }, '2.2.0');
+    const restored = parseBackup(backup);
+    assert.deepEqual(restored.blurDisabledSites, ['kick.com']);
+    assert.equal(restored.disguiseTabs, true);
+    assert.equal(restored.siteDataOnClose, 'cache');
+});

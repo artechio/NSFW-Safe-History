@@ -33,3 +33,15 @@ test('isClassifiable accepts http(s) and data images only', () => {
     assert.equal(isClassifiable(''), false);
     assert.equal(isClassifiable(undefined), false);
 });
+
+test('bigEnoughToCheck skips avatars and icons', () => {
+    const { bigEnoughToCheck } = require('../src/lib/mediaPolicy');
+    assert.equal(bigEnoughToCheck(48, 48), false);
+    assert.equal(bigEnoughToCheck(320, 80), false);
+    assert.equal(bigEnoughToCheck(320, 180), true);
+});
+
+test('videoRecheckDelayMs backs off and caps at two minutes', () => {
+    const { videoRecheckDelayMs } = require('../src/lib/mediaPolicy');
+    assert.deepEqual([0, 1, 2, 3, 9].map(videoRecheckDelayMs), [5000, 15000, 45000, 120000, 120000]);
+});
