@@ -467,6 +467,16 @@ function watchDom() {
     });
     document.addEventListener('click', onClick, true);
     document.addEventListener('playing', onVideoPlay, true);
+    // A shadow root attached after an element is inserted produces no mutation we can see, so
+    // look for new ones again once the page has parsed, loaded, and settled.
+    const lookForShadowRoots = () => {
+        if (filteringActive()) findShadowRoots(document);
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', lookForShadowRoots, { once: true });
+    window.addEventListener('load', () => {
+        lookForShadowRoots();
+        setTimeout(lookForShadowRoots, 2000);
+    }, { once: true });
 }
 
 // ---- Tab disguise: a filtered site shows as a plain "New Tab" in the tab strip ----

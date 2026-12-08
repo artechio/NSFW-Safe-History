@@ -31,8 +31,11 @@ const PAGES = {
         <script>
             window.clicks = 0;
             document.getElementById('link').addEventListener('click', () => { window.clicks += 1; });
-            const shadow = document.getElementById('host').attachShadow({ mode: 'open' });
-            shadow.innerHTML = '<img id="shadowed" src="/img/big.png?shadow" width="200" height="200">';
+            // Attached a moment after the host is inserted, as many web components do.
+            setTimeout(() => {
+                const shadow = document.getElementById('host').attachShadow({ mode: 'open' });
+                shadow.innerHTML = '<img id="shadowed" src="/img/big.png?shadow" width="200" height="200">';
+            }, 150);
         </script>`, 'Secret gallery'),
     '/plain.html': page(`
         <img id="photo" src="/img/big.png" width="300" height="300">
