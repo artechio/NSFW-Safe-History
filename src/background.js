@@ -1,5 +1,5 @@
 const { parseHosts, hostMatches, isExcluded, siteKey, BLOCKLIST_URL, BLOCKLIST_INTERVAL_MS } = require('./lib/domains');
-const { SETTINGS_KEY, normalizeSettings, historyScanStart, normalizeCleanRange, blurSettingsChanged } = require('./lib/settings');
+const { SETTINGS_KEY, SNOOZE_MS, normalizeSettings, historyScanStart, normalizeCleanRange, blurSettingsChanged, needsContentScript } = require('./lib/settings');
 const { isNsfwPrediction } = require('./lib/scores');
 const { readDomains, writeDomains } = require('./lib/blocklistDb');
 const { hostLooksLikeCaptcha, urlLooksLikeCaptcha } = require('./lib/captcha');
@@ -39,6 +39,8 @@ let statsWrite = Promise.resolve();
 let sweepWrite = Promise.resolve();
 let downloadsWatched = false;
 let settingsWrite = Promise.resolve();
+let scriptSync = Promise.resolve();
+const CONTENT_SCRIPT_ID = 'nsh-page';
 
 // Settings live in local storage only. Up to 2.1 they were in sync storage; the first read
 // copies them over. The synced copy is left in place for now, because other devices on the
@@ -79,6 +81,8 @@ function saveSettings(partial) {
     const write = settingsWrite.then(async () => {
         const current = await getSettings();
         const next = normalizeSettings({ ...current, ...partial });
+        // Turning the extension back on by hand ends a snooze.
+        if (partial.enabled === true && !('pausedUntil' in partial)) next.pausedUntil = 0;
         await chrome.storage.local.set({ [SETTINGS_KEY]: next });
         applySettings(next);
         return next;
@@ -154,8 +158,15 @@ async function hasPermission(permission) {
 
 async function getCapabilities() {
     const [downloads, browsingData] = await Promise.all([hasPermission('downloads'), hasPermission('browsingData')]);
+    let incognitoAllowed = null;
+    try {
+        incognitoAllowed = await chrome.extension.isAllowedIncognitoAccess();
+    } catch (error) {
+        // Not available on every browser.
+    }
     return {
         aiBlur: Boolean(chrome.offscreen),
+        incognitoAllowed,
         shortcuts: Boolean(chrome.commands),
         contextMenus: Boolean(chrome.contextMenus),
         permissions: { downloads, browsingData }
@@ -638,6 +649,85 @@ async function panic() {
     return { closed: targets.length, deleted };
 }
 
+// ---- Content script: loaded only while blur or tab disguise is on ----
+
+const PAGE_MATCHES = ['http://*/*', 'https://*/*'];
+
+async function injectIntoOpenTabs() {
+    const tabs = await chrome.tabs.query({ url: PAGE_MATCHES });
+    await Promise.all(tabs.map(async tab => {
+        const target = { tabId: tab.id, allFrames: true };
+        try {
+            await chrome.scripting.insertCSS({ target, files: ['content.css'] });
+            await chrome.scripting.executeScript({ target, files: ['contentScript.js'] });
+        } catch (error) {
+            // Discarded tabs, the web store and error pages can't be scripted.
+        }
+    }));
+}
+
+async function registerPageScript() {
+    const script = {
+        id: CONTENT_SCRIPT_ID,
+        matches: PAGE_MATCHES,
+        js: ['contentScript.js'],
+        css: ['content.css'],
+        runAt: 'document_start',
+        allFrames: true,
+        persistAcrossSessions: true
+    };
+    try {
+        // Also runs in about:blank / srcdoc frames of matching pages.
+        await chrome.scripting.registerContentScripts([{ ...script, matchOriginAsFallback: true }]);
+    } catch (error) {
+        await chrome.scripting.registerContentScripts([script]);
+    }
+}
+
+// With blur and disguise both off (the default), pages don't run any of this extension's code
+// and never wake the service worker. Turning either on loads it into open tabs right away.
+function syncContentScripts() {
+    scriptSync = scriptSync.then(async () => {
+        if (!chrome.scripting || !chrome.scripting.registerContentScripts) return;
+        const settings = await getSettings();
+        const want = needsContentScript(settings);
+        const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [CONTENT_SCRIPT_ID] });
+        if (want && !existing.length) {
+            await registerPageScript();
+            await injectIntoOpenTabs();
+        } else if (!want && existing.length) {
+            await chrome.scripting.unregisterContentScripts({ ids: [CONTENT_SCRIPT_ID] });
+        }
+    }).catch(error => console.warn('Content script setup failed', error));
+    return scriptSync;
+}
+
+// ---- Snooze: pause everything for a while, then turn back on by itself ----
+
+async function snooze(minutes) {
+    const pausedUntil = Date.now() + (Number(minutes) > 0 ? Number(minutes) * 60000 : SNOOZE_MS);
+    chrome.alarms.create('resume', { when: pausedUntil });
+    return saveSettings({ enabled: false, pausedUntil });
+}
+
+async function resume() {
+    await chrome.alarms.clear('resume');
+    return saveSettings({ enabled: true, pausedUntil: 0 });
+}
+
+async function resumeIfDue() {
+    const settings = await getSettings();
+    if (!settings.pausedUntil) return;
+    if (Date.now() >= settings.pausedUntil - 1000) await resume();
+    else if (!(await chrome.alarms.get('resume'))) chrome.alarms.create('resume', { when: settings.pausedUntil });
+}
+
+async function reblur(tab, frameId) {
+    if (!tab || tab.id === undefined) return;
+    const options = typeof frameId === 'number' ? { frameId } : undefined;
+    await chrome.tabs.sendMessage(tab.id, { action: 'REBLUR' }, options).catch(() => {});
+}
+
 // ---- Badge ----
 
 async function updateBadge(tabId, url) {
@@ -724,6 +814,7 @@ async function setupContextMenus() {
         chrome.contextMenus.create({ id: 'toggle-site-filter', parentId: 'nsh-root', title: 'Filter or stop filtering this site', contexts, documentUrlPatterns });
         chrome.contextMenus.create({ id: 'toggle-site-blur', parentId: 'nsh-root', title: 'Turn blur on or off for this site', contexts, documentUrlPatterns });
         chrome.contextMenus.create({ id: 'panic', parentId: 'nsh-root', title: 'Panic: close filtered tabs', contexts, documentUrlPatterns });
+        chrome.contextMenus.create({ id: 'reblur', title: 'Blur this again', contexts: ['image', 'video'], documentUrlPatterns });
     });
 }
 
@@ -756,7 +847,7 @@ async function getSiteStatus(frameHostname, tabHostname) {
 
 // What a content script needs to know about its page, and nothing more (no site lists).
 function pageStatus(status) {
-    const fields = ['enabled', 'blurEnabled', 'blurIntensity', 'disguiseTabs', 'listed', 'inExcluded', 'blurDisabled', 'captchaFrame'];
+    const fields = ['enabled', 'blurEnabled', 'blurIntensity', 'blurUntilChecked', 'disguiseTabs', 'disguiseTitle', 'disguiseIcon', 'listed', 'inExcluded', 'blurDisabled', 'captchaFrame'];
     return Object.fromEntries(fields.map(key => [key, status[key]]));
 }
 
@@ -803,6 +894,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             return respond(setSiteFilter(message.hostname, Boolean(message.enabled)), sendResponse);
         case 'SET_SITE_BLUR':
             return respond(setSiteBlur(message.hostname, Boolean(message.enabled)), sendResponse);
+        case 'SNOOZE':
+            return respond(snooze(message.minutes), sendResponse);
+        case 'RESUME':
+            return respond(resume(), sendResponse);
         case 'PANIC':
             return respond(panic().then(result => ({ ok: true, ...result })), sendResponse, { ok: false });
         case 'EXPORT_SETTINGS':
@@ -848,6 +943,9 @@ chrome.alarms.onAlarm.addListener(alarm => {
     if (alarm.name === 'updateBlocklist') {
         refreshBlocklist(true).catch(error => console.warn('Scheduled blocklist update failed', error));
     }
+    if (alarm.name === 'resume') {
+        resumeIfDue().catch(error => console.warn('Resume failed', error));
+    }
     if (alarm.name === 'closeOffscreen') {
         closeOffscreen().catch(error => console.warn('Closing offscreen document failed', error));
     }
@@ -868,6 +966,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
         .then(async () => {
             await refreshAllBadges();
             if (!oldValue || !newValue || oldValue.showContextMenu !== newValue.showContextMenu) await setupContextMenus();
+            if (needsContentScript(oldValue) !== needsContentScript(newValue)) await syncContentScripts();
             await notifyTabs(blurSettingsChanged(oldValue, newValue));
         })
         .catch(error => console.warn('Settings reload failed', error));
@@ -915,6 +1014,10 @@ if (chrome.commands) {
 
 if (chrome.contextMenus) {
     chrome.contextMenus.onClicked.addListener((info, tab) => {
+        if (info.menuItemId === 'reblur') {
+            reblur(tab, info.frameId).catch(() => {});
+            return;
+        }
         runCommand(info.menuItemId, tab).catch(error => console.warn(`Menu ${info.menuItemId} failed`, error));
     });
 }
@@ -946,4 +1049,6 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 watchDownloads();
+syncContentScripts();
+resumeIfDue().catch(error => console.warn('Resume check failed', error));
 bootBlocklist().then(refreshAllBadges).catch(error => console.warn('Badge refresh failed', error));

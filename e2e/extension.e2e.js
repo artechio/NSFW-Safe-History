@@ -49,6 +49,11 @@ const PAGES = {
         <img id="flagA" src="https://cdn.example.com/img/e2e-nsfw-a.png" width="300" height="300">
         <img id="flagB" src="https://cdn.example.com/img/e2e-nsfw-b.png" width="300" height="300">
         <img id="clean" src="https://cdn.example.com/img/clean.png" width="300" height="300">`),
+    // Same-origin clean image (read in the page) plus a flagged cross-origin one.
+    '/strict.html': page(`
+        <img id="calm" src="/img/big.png?strict" width="300" height="300">
+        <img id="flagC" src="https://cdn.example.com/img/e2e-nsfw-c.png" width="300" height="300">
+        <img id="icon" src="/img/tiny.png?strict" width="24" height="24">`),
     '/plain.html': page(`
         <img id="photo" src="/img/big.png" width="300" height="300">
         <img id="icon" src="/img/tiny.png" width="24" height="24">`)
@@ -118,6 +123,24 @@ before(async () => {
 after(async () => {
     if (context) await context.close();
     if (userDataDir) fs.rmSync(userDataDir, { recursive: true, force: true });
+});
+
+test('pages get no extension code until blur or disguise is turned on, then open tabs get it at once', async () => {
+    const registered = () => worker.evaluate(() => chrome.scripting.getRegisteredContentScripts().then(list => list.length));
+    assert.equal(await registered(), 0);
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: [FILTERED] } });
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html`);
+    await tab.waitForTimeout(500);
+    assert.equal(await filterValue(tab, '#big'), 'none');
+
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurEnabled: true } });
+    // Already open, never reloaded: the script is injected into it.
+    await tab.waitForFunction(() => document.documentElement.classList.contains('nsfw-site'));
+    assert.equal(await registered(), 1);
+    await tab.close();
+    await ext.close();
 });
 
 test('settings live in local storage, not the synced account', async () => {
@@ -223,6 +246,57 @@ test('turning blur off also unblurs media inside shadow roots', async () => {
     await tab.close();
 });
 
+test('press and hold peeks without revealing; Alt+click blurs a revealed image again', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html`);
+    await tab.waitForFunction(() => document.documentElement.classList.contains('nsfw-site'));
+    const box = await tab.locator('#big').boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await tab.mouse.move(x, y);
+    await tab.mouse.down();
+    await tab.waitForTimeout(700);
+    assert.equal(await filterValue(tab, '#big'), 'none', 'visible while held');
+    await tab.mouse.up();
+    assert.match(await filterValue(tab, '#big'), /blur/, 'blurred again on release');
+    assert.equal(await tab.evaluate(() => window.clicks), 0, 'the peek click is not passed on');
+
+    await tab.click('#big');
+    assert.equal(await filterValue(tab, '#big'), 'none');
+    await tab.click('#big', { modifiers: ['Alt'] });
+    assert.match(await filterValue(tab, '#big'), /blur/);
+    await tab.close();
+});
+
+test('"Blur until checked" keeps media blurred until the model clears it', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurUntilChecked: true } });
+    const tab = await context.newPage();
+    await tab.goto(`https://${PLAIN}/strict.html`);
+    await tab.waitForFunction(() => document.documentElement.classList.contains('nsfw-strict'));
+    await tab.waitForFunction(() => document.getElementById('calm').dataset.nsfwChecked === '1', null, { timeout: 30000 });
+    assert.equal(await filterValue(tab, '#calm'), 'none');
+    assert.equal(await filterValue(tab, '#icon'), 'none');
+    await tab.waitForFunction(() => document.getElementById('flagC').classList.contains('nsfw-blur'), null, { timeout: 30000 });
+    assert.match(await filterValue(tab, '#flagC'), /blur/);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurUntilChecked: false } });
+    await tab.close();
+    await ext.close();
+});
+
+test('snooze turns everything off and resume turns it back on', async () => {
+    const ext = await extensionPage();
+    const paused = await send(ext, { action: 'SNOOZE', minutes: 15 });
+    assert.equal(paused.enabled, false);
+    assert.ok(paused.pausedUntil > Date.now() + 14 * 60000);
+    const alarm = await worker.evaluate(() => chrome.alarms.get('resume'));
+    assert.ok(alarm, 'resume alarm set');
+    const resumed = await send(ext, { action: 'RESUME' });
+    assert.equal(resumed.enabled, true);
+    assert.equal(resumed.pausedUntil, 0);
+    await ext.close();
+});
+
 test('tabs are disguised when the option is on', async () => {
     const ext = await extensionPage();
     await send(ext, { action: 'UPDATE_SETTINGS', settings: { disguiseTabs: true } });
@@ -230,6 +304,11 @@ test('tabs are disguised when the option is on', async () => {
     await tab.goto(`https://${FILTERED}/gallery.html`);
     await tab.waitForFunction(() => document.title === 'New Tab');
     await tab.evaluate(() => { document.title = 'Secret gallery again'; });
+    await tab.waitForFunction(() => document.title === 'New Tab');
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { disguiseTitle: 'Inbox', disguiseIcon: 'document' } });
+    await tab.waitForFunction(() => document.title === 'Inbox'
+        && document.querySelector('link[data-nsfw-icon]').href.startsWith('data:image/svg+xml'));
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { disguiseTitle: '', disguiseIcon: 'blank' } });
     await tab.waitForFunction(() => document.title === 'New Tab');
     await send(ext, { action: 'UPDATE_SETTINGS', settings: { disguiseTabs: false } });
     await tab.waitForFunction(() => document.title !== 'New Tab');

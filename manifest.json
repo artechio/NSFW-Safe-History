@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "NSFW Safe History",
-    "version": "2.2.0",
+    "version": "2.3.0",
     "description": "Clear adult sites from browsing history on visit and blur NSFW images on-device — no upload",
     "permissions": [
         "storage",
@@ -9,7 +9,8 @@
         "tabs",
         "alarms",
         "offscreen",
-        "contextMenus"
+        "contextMenus",
+        "scripting"
     ],
     "optional_permissions": [
         "browsingData",
@@ -58,16 +59,6 @@
             "description": "Turn blur on or off for the current site"
         }
     },
-    "content_scripts": [
-        {
-            "matches": ["http://*/*", "https://*/*"],
-            "js": ["contentScript.js"],
-            "css": ["content.css"],
-            "run_at": "document_start",
-            "all_frames": true,
-            "match_about_blank": true
-        }
-    ],
     "content_security_policy": {
         "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
     }

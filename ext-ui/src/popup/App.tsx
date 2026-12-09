@@ -5,6 +5,7 @@ import {
   Delete02Icon,
   Flag02Icon,
   Loading03Icon,
+  PauseIcon,
   Settings02Icon,
 } from "@hugeicons/core-free-icons"
 import { toast } from "sonner"
@@ -33,6 +34,8 @@ import {
   isMobileBrowser,
   onSettingsChanged,
   panic,
+  resume,
+  snooze,
   setSiteBlur,
   setSiteFilter,
   updateSettings,
@@ -60,6 +63,7 @@ export function PopupApp() {
   const [aiBlur, setAiBlur] = useState(true)
   const [confirmAll, setConfirmAll] = useState(false)
   const [panicking, setPanicking] = useState(false)
+  const [pausedUntil, setPausedUntil] = useState(0)
   const version = useMemo(() => chrome.runtime.getManifest().version, [])
   const mobile = useMemo(isMobileBrowser, [])
 
@@ -70,6 +74,7 @@ export function PopupApp() {
         setHost(page.hostname)
         setPageSupported(page.supported)
         setEnabled(Boolean(settings.enabled))
+        setPausedUntil(Number(settings.pausedUntil) || 0)
         setBlurEnabled(Boolean(settings.blurEnabled))
         setRange(settings.lastCleanRange || "week")
         setShowStats(settings.showStats !== false)
@@ -110,6 +115,7 @@ export function PopupApp() {
         .then((status) => {
           if (status.error) return
           setEnabled(Boolean(status.enabled))
+          setPausedUntil(Number(status.pausedUntil) || 0)
           setBlurEnabled(Boolean(status.blurEnabled))
           setShowStats(status.showStats !== false)
           if (host) applyStatus(status)
@@ -155,6 +161,17 @@ export function PopupApp() {
       setSiteBlurState(!status.blurDisabled)
     } catch {
       toast.error("Could not update this site")
+    }
+  }
+
+  async function onSnooze() {
+    try {
+      const next = pausedUntil ? await resume() : await snooze(15)
+      if (next.error) throw new Error(next.error)
+      setEnabled(Boolean(next.enabled))
+      setPausedUntil(Number(next.pausedUntil) || 0)
+    } catch {
+      toast.error("Could not change the pause")
     }
   }
 
@@ -275,7 +292,23 @@ export function PopupApp() {
           </Badge>
         </header>
 
-        {!enabled && !loading ? (
+        {!enabled && !loading && pausedUntil ? (
+          <div className="bg-muted/50 flex items-center justify-between gap-2 rounded-lg px-3 py-2">
+            <p className="text-[11px] leading-snug">
+              Paused until{" "}
+              {new Date(pausedUntil).toLocaleTimeString(undefined, {
+                hour: "numeric",
+                minute: "2-digit",
+              })}
+              . Turns back on by itself.
+            </p>
+            <Button size="sm" variant="outline" onClick={onSnooze}>
+              Resume now
+            </Button>
+          </div>
+        ) : null}
+
+        {!enabled && !loading && !pausedUntil ? (
           <p className="text-muted-foreground text-[11px] leading-snug">
             Extension is off. Automatic history removal and media blurring are paused.
           </p>
@@ -457,6 +490,18 @@ export function PopupApp() {
             <HugeiconsIcon icon={Settings02Icon} data-icon="inline-start" />
             Settings
           </Button>
+          {enabled ? (
+            <Button
+              variant="ghost"
+              className="w-full justify-start"
+              disabled={loading}
+              onClick={onSnooze}
+              title="Turn everything off for 15 minutes; it turns back on by itself"
+            >
+              <HugeiconsIcon icon={PauseIcon} data-icon="inline-start" />
+              Pause for 15 minutes
+            </Button>
+          ) : null}
           <FooterLinks className="px-1" />
         </div>
       </div>

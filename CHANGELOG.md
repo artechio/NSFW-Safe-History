@@ -2,6 +2,21 @@
 
 All notable changes to NSFW Safe History are documented here.
 
+## [2.3.0] — 2026-12-09
+
+### Added
+- **Blur until checked** (Settings → Blur, off by default): on ordinary sites, images and videos stay blurred until the model clears them, so nothing explicit flashes on screen first. Icons and small images are never held back
+- **Peek**: press and hold blurred media to see it while you hold; let go and it's blurred again. Works with a mouse and on touch screens (Edge for Android)
+- **Blur again**: Alt+click a revealed image or video, or right-click it → “Blur this again”
+- **Pause for 15 minutes** in the popup. Everything turns back on by itself, and the popup shows until when it's paused
+- **Custom tab disguise**: pick the disguised tab's title and a plain icon (blank, document or search)
+- Settings shows a tip when the extension isn't allowed in InPrivate or Incognito windows, with a button to the extension's details
+- Paused videos are checked again when you scrub them (hover previews)
+
+### Changed
+- **With blur and tab disguise both off (the default), pages run none of this extension's code.** The page script is loaded only while one of them is on, and goes into already-open tabs straight away when you turn one on. This adds the `scripting` permission, which shows no extra warning
+- Fewer layout reads on long image pages
+
 ## [2.2.0] — 2026-12-08
 
 ### Added

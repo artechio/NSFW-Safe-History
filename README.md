@@ -55,6 +55,9 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 - **On other sites:** visible media is classified locally, and blurred only when the `Porn` or `Hentai` score reaches your threshold. `Sexy` alone never triggers a blur.
   Nothing is blurred without a positive result. Videos need two flagged frames a moment apart, and playing videos are checked again now and then. Media the page can't read (such as videos served from another domain without CORS) is left alone, and images smaller than 96 px on screen are skipped.
 - **To reveal one item:** click it once. The next click works as normal.
+- **To peek:** press and hold; it's blurred again when you let go.
+- **To blur it again:** Alt+click it, or right-click → *Blur this again*.
+- **Blur until checked** (optional): on other sites, media stays blurred until the model clears it, so nothing flashes first.
 - **Don't blur on this site:** a switch in the popup (or a list in Settings) turns blur off for one site. History filtering still applies there.
 - **Wrong blur?** The popup's "Report it" link opens a GitHub issue with only the hostname filled in.
 - **Not checked:** CSS background images, `<canvas>` drawings, and media inside closed shadow roots.
@@ -78,7 +81,9 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 
 ### Privacy options
 
-- **Disguise filtered tabs:** filtered sites show as a blank new tab ("New tab" in Edge) with a blank icon in the tab strip.
+- **Disguise filtered tabs:** filtered sites show as a blank new tab ("New tab" in Edge) with a blank icon in the tab strip, or a title and plain icon you choose.
+- **Pause for 15 minutes:** from the popup; turns back on by itself.
+- **No code in pages while blur and disguise are off:** the page script is only loaded when one of them is on.
 - **Clear site data when a filtered tab closes:** cache only, or everything, once no tab on that site is left open. Uses the optional *browsing data* permission, which is asked for only when you turn this on.
 - **Clean the downloads list:** removes downloads from filtered sites from the browser's download list. Files stay on disk. Uses the optional *downloads* permission.
 

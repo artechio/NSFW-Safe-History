@@ -18,8 +18,15 @@ const BLUR_TITLE = 'Potentially NSFW media. Click to reveal.';
 // Matches the browser's own blank-tab title, so the disguise doesn't stand out (Edge: "New tab").
 const DISGUISE_TITLE = /\bEdg\//.test(navigator.userAgent) ? 'New tab' : 'New Tab';
 const INTERACTIVE = 'button, input, select, textarea, label, summary, [role="button"], [role="dialog"], dialog, [contenteditable="true"]';
-const BLANK_ICON = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-const SHADOW_CSS = 'img.nsfw-blur,video.nsfw-blur{filter:blur(var(--blur-intensity,20px))!important;cursor:pointer}';
+const PEEK_DELAY_MS = 450;
+const PEEK_MOVE_PX = 10;
+// Generic, unbranded icons for the tab disguise.
+const DISGUISE_ICONS = {
+    blank: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+    document: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 1h7l3 3v11H3z" fill="#fff" stroke="#5f6368"/><path d="M5 7h6M5 9.5h6M5 12h4" stroke="#5f6368"/></svg>')}`,
+    search: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="#5f6368" stroke-width="2"/><path d="M10 10l4.5 4.5" stroke="#5f6368" stroke-width="2"/></svg>')}`
+};
+const SHADOW_CSS = 'img.nsfw-blur:not([data-nsfw-peek]),video.nsfw-blur:not([data-nsfw-peek]){filter:blur(var(--blur-intensity,20px))!important;cursor:pointer}';
 
 const elementsByKey = new Map();
 const queued = new Set();
@@ -34,6 +41,10 @@ let captchaFrame = false;
 let flushTimer = null;
 let domWatcher = null;
 let disguise = null;
+let peek = null;
+let suppressClickUntil = 0;
+let contextTarget = null;
+const captchaCache = new WeakMap();
 
 function sendMessage(message) {
     return new Promise((resolve, reject) => {
@@ -106,9 +117,20 @@ function mediaPayload(element, key) {
 function shouldSkipBlur(element) {
     if (captchaFrame || !element) return true;
     if (element.dataset.nsfwSkip === '1') return true;
-    if (elementLooksLikeCaptcha(element)) return true;
+    if (looksLikeCaptcha(element)) return true;
     if (urlLooksLikeCaptcha(element.src || element.currentSrc || '')) return true;
     return false;
+}
+
+// elementLooksLikeCaptcha walks up the tree; remember the answer per element (reset on src change).
+function looksLikeCaptcha(element) {
+    if (!captchaCache.has(element)) captchaCache.set(element, elementLooksLikeCaptcha(element));
+    return captchaCache.get(element);
+}
+
+// "Blur until checked" mode: a clean result (or a skip) lifts the pending blur.
+function markChecked(element) {
+    element.dataset.nsfwChecked = '1';
 }
 
 // Keeps the site-wide CSS rule on listed sites from blurring captchas and icons.
@@ -141,13 +163,80 @@ function clearBlur(element) {
 function isBlurred(element) {
     if (!element || !element.tagName || !MEDIA_TAG.test(element.tagName)) return false;
     if (element.classList.contains('nsfw-blur')) return true;
-    return siteWideBlur() && element.dataset.nsfwRevealed !== '1' && element.dataset.nsfwSkip !== '1'
-        && element.getRootNode() === document;
+    if (element.dataset.nsfwRevealed === '1' || element.dataset.nsfwSkip === '1') return false;
+    if (element.getRootNode() !== document) return false;
+    if (siteWideBlur()) return true;
+    return strictMode() && element.dataset.nsfwChecked !== '1';
 }
 
 function reveal(element) {
     element.dataset.nsfwRevealed = '1';
     clearBlur(element);
+}
+
+// Undo a reveal: Alt+click on revealed media, or "Blur this again" in the right-click menu.
+function reblur(element) {
+    if (!element || !MEDIA_TAG.test(element.tagName || '')) return;
+    delete element.dataset.nsfwRevealed;
+    delete element.dataset.nsfwChecked;
+    delete element.dataset.nsfwSkip;
+    if (filteringActive() && !(siteListed && element.getRootNode() === document)) {
+        element.classList.remove('nsfw-blur');
+        applyBlur(element);
+    }
+}
+
+function mediaAt(event) {
+    const path = event.composedPath();
+    const direct = path.find(node => node && node.tagName && MEDIA_TAG.test(node.tagName));
+    if (direct) return direct;
+    if (typeof event.clientX !== 'number') return null;
+    return document.elementsFromPoint(event.clientX, event.clientY).slice(0, 6)
+        .find(node => MEDIA_TAG.test(node.tagName)) || null;
+}
+
+// ---- Peek: press and hold blurred media to see it while held (handy on touch screens) ----
+
+function endPeek() {
+    if (!peek) return;
+    clearTimeout(peek.timer);
+    if (peek.element) delete peek.element.dataset.nsfwPeek;
+    const shown = peek.shown;
+    peek = null;
+    // The click that follows a peek must not reveal the media for good (or follow a link).
+    if (shown) suppressClickUntil = Date.now() + 400;
+}
+
+function onPointerDown(event) {
+    if (!filteringActive() || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    const target = blurredTarget(event);
+    if (!target) return;
+    endPeek();
+    peek = {
+        element: target,
+        x: event.clientX,
+        y: event.clientY,
+        shown: false,
+        timer: setTimeout(() => {
+            if (!peek) return;
+            peek.shown = true;
+            target.dataset.nsfwPeek = '1';
+        }, PEEK_DELAY_MS)
+    };
+}
+
+function onPointerMove(event) {
+    if (!peek || peek.shown) return;
+    if (Math.abs(event.clientX - peek.x) > PEEK_MOVE_PX || Math.abs(event.clientY - peek.y) > PEEK_MOVE_PX) endPeek();
+}
+
+function onContextMenu(event) {
+    // A long press on touch screens opens the menu; keep it closed while peeking.
+    if (peek && peek.shown) {
+        event.preventDefault();
+        return;
+    }
+    contextTarget = mediaAt(event);
 }
 
 // One listener for the whole page: the first click on blurred media reveals it, later clicks
@@ -159,7 +248,7 @@ function blurredTarget(event) {
     }
     // Keyboard clicks have no pointer position; buttons, dialogs and form fields over media
     // must keep working, so they never count as clicks on what's underneath.
-    if (event.detail === 0 || typeof event.clientX !== 'number') return null;
+    if ((event.type === 'click' && event.detail === 0) || typeof event.clientX !== 'number') return null;
     const clicked = event.composedPath()[0];
     if (!clicked || !clicked.closest || clicked.closest(INTERACTIVE)) return null;
     return document.elementsFromPoint(event.clientX, event.clientY).slice(0, 6).find(media =>
@@ -181,7 +270,22 @@ function coversMedia(clicked, media) {
 }
 
 function onClick(event) {
+    if (Date.now() < suppressClickUntil) {
+        suppressClickUntil = 0;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+    }
     if (!filteringActive() || event.button !== 0) return;
+    if (event.altKey) {
+        const media = mediaAt(event);
+        if (media && media.dataset.nsfwRevealed === '1') {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            reblur(media);
+            return;
+        }
+    }
     const target = blurredTarget(event);
     if (!target) return;
     event.preventDefault();
@@ -201,8 +305,12 @@ function paint(key, nsfw) {
     elementsByKey.delete(key);
     if (!elements) return;
     elements.forEach(element => {
-        if (nsfw) applyBlur(element);
-        else clearBlur(element);
+        if (nsfw) {
+            applyBlur(element);
+        } else {
+            clearBlur(element);
+            markChecked(element);
+        }
     });
 }
 
@@ -264,12 +372,16 @@ function scheduleFlush() {
     }, 250);
 }
 
-function renderedSizeOk(element) {
-    const rect = element.getBoundingClientRect();
-    return bigEnoughToCheck(rect.width, rect.height);
+function renderedSizeOk(element, rect) {
+    const box = rect || element.getBoundingClientRect();
+    return bigEnoughToCheck(box.width, box.height);
 }
 
-function enqueue(element) {
+function strictMode() {
+    return filteringActive() && !siteListed && Boolean(settings && settings.blurUntilChecked);
+}
+
+function enqueue(element, rect) {
     if (!filteringActive() || shouldSkipBlur(element)) return;
 
     if (siteListed) {
@@ -277,7 +389,11 @@ function enqueue(element) {
         if (element.getRootNode() !== document) applyBlur(element);
         return;
     }
-    if (!renderedSizeOk(element)) return;
+    if (!renderedSizeOk(element, rect)) {
+        // Too small to matter: no pending blur on icons and avatars.
+        markChecked(element);
+        return;
+    }
 
     if (needsSecondFrame(element.tagName, Boolean(element.poster))) {
         watchVideo(element);
@@ -288,6 +404,7 @@ function enqueue(element) {
     if (!key) return;
     if (decided.has(key)) {
         if (decided.get(key)) applyBlur(element);
+        else markChecked(element);
         return;
     }
     if (queued.has(key)) {
@@ -311,12 +428,14 @@ function classifyOne(payload) {
 }
 
 // Blur a video only when two frames taken a moment apart are both flagged.
+// Returns true (flagged), false (looked clean) or null (frames can't be read).
 async function checkVideoFrames(video) {
     const first = captureVideoFrame(video);
-    if (!first || !(await classifyOne(first))) return false;
+    if (!first) return null;
+    if (!(await classifyOne(first))) return false;
     await new Promise(resolve => setTimeout(resolve, SECOND_FRAME_DELAY_MS));
     const second = captureVideoFrame(video);
-    if (!second || !filteringActive()) return false;
+    if (!second || !filteringActive()) return null;
     return classifyOne(second);
 }
 
@@ -327,10 +446,14 @@ async function watchVideo(video) {
     try {
         for (let attempt = 0; attempt <= MAX_VIDEO_RECHECKS; attempt += 1) {
             if (!video.isConnected || !filteringActive() || video.dataset.nsfwRevealed === '1') return;
-            if (await checkVideoFrames(video)) {
+            const verdict = await checkVideoFrames(video);
+            if (verdict === true) {
                 applyBlur(video);
                 return;
             }
+            // Unreadable video stays under the pending blur in "blur until checked" mode.
+            if (verdict === null) return;
+            markChecked(video);
             if (video.paused || video.ended) return;
             await new Promise(resolve => setTimeout(resolve, videoRecheckDelayMs(attempt)));
         }
@@ -378,7 +501,7 @@ function readyToScan(element) {
 function consider(element) {
     if (!element || !element.dataset || element.dataset.nsfwWatch === '1') return;
     if (shouldSkipBlur(element)) {
-        if (siteListed && elementLooksLikeCaptcha(element)) markSkip(element);
+        if ((siteListed || strictMode()) && looksLikeCaptcha(element)) markSkip(element);
         return;
     }
     if (!readyToScan(element)) return;
@@ -388,7 +511,7 @@ function consider(element) {
 
 const observer = new IntersectionObserver(entries => {
     entries.forEach(entry => {
-        if (entry.isIntersecting) enqueue(entry.target);
+        if (entry.isIntersecting) enqueue(entry.target, entry.boundingClientRect);
     });
 }, { rootMargin: '240px' });
 
@@ -435,6 +558,7 @@ function syncAppearance() {
     const root = document.documentElement;
     root.style.setProperty('--blur-intensity', `${settings.blurIntensity}px`);
     root.classList.toggle('nsfw-site', siteWideBlur());
+    root.classList.toggle('nsfw-strict', strictMode());
     if (!filteringActive()) {
         forEachMedia(clearBlur);
     }
@@ -466,6 +590,7 @@ function rescan() {
     forEachMedia(element => {
         observer.unobserve(element);
         delete element.dataset.nsfwWatch;
+        delete element.dataset.nsfwChecked;
         clearBlur(element);
     });
     decided.clear();
@@ -488,6 +613,8 @@ function onMutations(mutations) {
             delete target.dataset.nsfwRevealed;
             delete target.dataset.nsfwSkip;
             delete target.dataset.nsfwWatch;
+            delete target.dataset.nsfwChecked;
+            captchaCache.delete(target);
             observer.unobserve(target);
             clearBlur(target);
             consider(target);
@@ -506,6 +633,13 @@ function watchDom() {
     });
     document.addEventListener('click', onClick, true);
     document.addEventListener('playing', onVideoPlay, true);
+    // Scrubbing a paused video (a hover preview, say) shows new frames too.
+    document.addEventListener('seeked', onVideoPlay, true);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('pointermove', onPointerMove, true);
+    document.addEventListener('pointerup', endPeek, true);
+    document.addEventListener('pointercancel', endPeek, true);
+    document.addEventListener('contextmenu', onContextMenu, true);
     // A shadow root attached after an element is inserted produces no mutation we can see, so
     // look for new ones again once the page has parsed, loaded, and settled.
     const lookForShadowRoots = () => {
@@ -520,20 +654,25 @@ function watchDom() {
 
 // ---- Tab disguise: a filtered site shows as a plain "New Tab" in the tab strip ----
 
+function disguiseTitle() {
+    return (settings && settings.disguiseTitle) || DISGUISE_TITLE;
+}
+
 function disguiseWanted() {
     return window === window.top && Boolean(settings && settings.enabled && settings.disguiseTabs && settings.listed);
 }
 
 function applyDisguise() {
-    if (document.title !== DISGUISE_TITLE) document.title = DISGUISE_TITLE;
+    if (document.title !== disguiseTitle()) document.title = disguiseTitle();
     const head = document.head || document.documentElement;
     let icon = document.querySelector('link[data-nsfw-icon]');
     if (!icon) {
         icon = document.createElement('link');
         icon.rel = 'icon';
-        icon.href = BLANK_ICON;
         icon.dataset.nsfwIcon = '1';
     }
+    const href = DISGUISE_ICONS[settings.disguiseIcon] || DISGUISE_ICONS.blank;
+    if (icon.getAttribute('href') !== href) icon.setAttribute('href', href);
     document.querySelectorAll('link[rel~="icon"]:not([data-nsfw-icon])').forEach(link => {
         link.dataset.nsfwOrigRel = link.rel;
         link.rel = 'nsfw-hidden-icon';
@@ -564,7 +703,7 @@ function syncDisguise() {
                         if (!disguise) return;
                         disguise.queued = false;
                         // Remember the page's own title so it comes back when disguise is turned off.
-                        if (document.title !== DISGUISE_TITLE) disguise.title = document.title;
+                        if (document.title !== disguiseTitle()) disguise.title = document.title;
                         if (document.head && !disguise.watchingHead) {
                             disguise.watchingHead = true;
                             observeHead();
@@ -618,8 +757,9 @@ function start() {
     // The service worker says when settings change; extension storage isn't readable from pages.
     // Cosmetic changes (blur strength) update the page without scanning it again.
     chrome.runtime.onMessage.addListener((message, sender) => {
-        if (!message || message.action !== 'SETTINGS_CHANGED' || sender.id !== chrome.runtime.id) return;
-        refreshStatus({ rescan: Boolean(message.rescan) });
+        if (!message || sender.id !== chrome.runtime.id) return;
+        if (message.action === 'SETTINGS_CHANGED') refreshStatus({ rescan: Boolean(message.rescan) });
+        if (message.action === 'REBLUR' && contextTarget) reblur(contextTarget);
     });
 }
 
@@ -629,6 +769,27 @@ function frameCanRun() {
     return location.protocol === 'about:' && location.origin !== 'null';
 }
 
-if (frameCanRun()) {
+// The script can be injected into a tab that already has it (blur turned on while the tab was
+// open). Only a copy whose extension context is still alive counts; after an update the old
+// copy is orphaned and the new one takes over.
+function alreadyRunning() {
+    const previous = window.__nsfwSafeHistory;
+    try {
+        return Boolean(previous && previous.alive());
+    } catch (error) {
+        return false;
+    }
+}
+
+if (frameCanRun() && !alreadyRunning()) {
+    window.__nsfwSafeHistory = {
+        alive: () => {
+            try {
+                return Boolean(chrome.runtime && chrome.runtime.id);
+            } catch (error) {
+                return false;
+            }
+        }
+    };
     start();
 }

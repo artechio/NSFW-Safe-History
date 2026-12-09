@@ -34,6 +34,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   exportSettings,
+  getCapabilities,
   getSettings,
   getShortcuts,
   importSettings,
@@ -76,6 +77,8 @@ export function OptionsApp() {
   const [excludedSites, setExcludedSites] = useState("")
   const [blurDisabledSites, setBlurDisabledSites] = useState("")
   const mobile = useMemo(isMobileBrowser, [])
+  const [incognitoAllowed, setIncognitoAllowed] = useState<boolean | null>(null)
+  const [disguiseTitle, setDisguiseTitle] = useState("")
   const [shortcuts, setShortcuts] = useState<Shortcut[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
   // Which list boxes the user has edited since the last load or save. Only those are saved,
@@ -86,6 +89,7 @@ export function OptionsApp() {
   function applySettings(response: ExtensionSettings & { error?: string }) {
     if (response.error) throw new Error(response.error)
     setSettings(response)
+    setDisguiseTitle(response.disguiseTitle || "")
     setCustomDomains((response.customDomains || []).join("\n"))
     setExcludedSites((response.excludedSites || []).join("\n"))
     setBlurDisabledSites((response.blurDisabledSites || []).join("\n"))
@@ -99,6 +103,9 @@ export function OptionsApp() {
       .finally(() => setLoading(false))
     getShortcuts()
       .then(setShortcuts)
+      .catch(() => {})
+    getCapabilities()
+      .then((caps) => setIncognitoAllowed(caps.error ? null : caps.incognitoAllowed))
       .catch(() => {})
   }, [])
 
@@ -272,6 +279,30 @@ export function OptionsApp() {
           </Badge>
         </header>
 
+        {incognitoAllowed === false ? (
+          <Card size="sm" className="gap-3 py-3">
+            <CardHeader>
+              <CardTitle>Not active in private windows</CardTitle>
+              <CardDescription>
+                Browsers keep extensions out of InPrivate and Incognito windows unless you allow
+                them. Private windows don’t save history anyway, but blur and panic won’t work
+                there. To allow it, open the extension’s details and turn on “Allow in InPrivate”
+                (or “Allow in Incognito”).
+              </CardDescription>
+            </CardHeader>
+            <CardFooter>
+              <Button
+                variant="outline"
+                onClick={() =>
+                  chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` })
+                }
+              >
+                Open extension details
+              </Button>
+            </CardFooter>
+          </Card>
+        ) : null}
+
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
             <CardTitle>General</CardTitle>
@@ -344,6 +375,53 @@ export function OptionsApp() {
                   }
                 />
               </Field>
+
+              {settings.disguiseTabs ? (
+                <Field>
+                  <FieldLabel htmlFor="disguiseTitle">Disguised tab title and icon</FieldLabel>
+                  <Input
+                    id="disguiseTitle"
+                    maxLength={60}
+                    placeholder="New tab"
+                    value={disguiseTitle}
+                    onChange={(event) => setDisguiseTitle(event.target.value)}
+                    onBlur={() => {
+                      if (disguiseTitle.trim() === (settings.disguiseTitle || "")) return
+                      persistToggle(
+                        { disguiseTitle: disguiseTitle.trim() },
+                        { ...settings, disguiseTitle: disguiseTitle.trim() },
+                      )
+                    }}
+                  />
+                  <ToggleGroup
+                    type="single"
+                    variant="outline"
+                    size="sm"
+                    spacing={2}
+                    value={settings.disguiseIcon}
+                    onValueChange={(value) => {
+                      if (!value) return
+                      const icon = value as ExtensionSettings["disguiseIcon"]
+                      persistToggle({ disguiseIcon: icon }, { ...settings, disguiseIcon: icon })
+                    }}
+                    className="grid w-full grid-cols-3"
+                  >
+                    <ToggleGroupItem value="blank" className="w-full">
+                      Blank
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="document" className="w-full">
+                      Document
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="search" className="w-full">
+                      Search
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                  <FieldDescription>
+                    Leave the title empty to use the browser’s own “New tab”. Avoid the name of a
+                    site you don’t use, which would stand out more.
+                  </FieldDescription>
+                </Field>
+              ) : null}
 
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
@@ -476,6 +554,29 @@ export function OptionsApp() {
               className={blurControlsDisabled ? "pointer-events-none" : undefined}
               aria-disabled={blurControlsDisabled || undefined}
             >
+              <Field orientation="horizontal" className="justify-between gap-4">
+                <FieldContent className="min-w-0">
+                  <FieldLabel htmlFor="blurUntilChecked">Blur until checked</FieldLabel>
+                  <FieldDescription>
+                    On other sites, keep images and videos blurred until the model says they’re
+                    fine, so nothing flashes on screen first. Pages look blurry for a moment while
+                    they load.
+                  </FieldDescription>
+                </FieldContent>
+                <Switch
+                  id="blurUntilChecked"
+                  className="shrink-0"
+                  disabled={blurControlsDisabled}
+                  checked={settings.blurUntilChecked}
+                  onCheckedChange={(checked) =>
+                    persistToggle(
+                      { blurUntilChecked: checked },
+                      { ...settings, blurUntilChecked: checked },
+                    )
+                  }
+                />
+              </Field>
+
               <Field>
                 <FieldLabel htmlFor="blurIntensity">Blur strength (px)</FieldLabel>
                 <Input

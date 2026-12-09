@@ -85,3 +85,16 @@ test('blurSettingsChanged ignores bookkeeping keys', () => {
     assert.equal(blurSettingsChanged(base, { ...base, blurDisabledSites: ['kick.com'] }), true);
     assert.equal(blurSettingsChanged(null, base), true);
 });
+
+test('2.3 settings normalise safely', () => {
+    const { normalizeSettings, needsContentScript } = require('../src/lib/settings');
+    const s = normalizeSettings({ disguiseTitle: '  Inbox\n'.padEnd(100, 'x'), disguiseIcon: 'evil', pausedUntil: 'x', blurUntilChecked: 'yes' });
+    assert.equal(s.disguiseTitle.length <= 60, true);
+    assert.equal(s.disguiseTitle.includes('\n'), false);
+    assert.equal(s.disguiseIcon, 'blank');
+    assert.equal(s.pausedUntil, 0);
+    assert.equal(s.blurUntilChecked, false);
+    assert.equal(needsContentScript(normalizeSettings({})), false);
+    assert.equal(needsContentScript(normalizeSettings({ blurEnabled: true })), true);
+    assert.equal(needsContentScript(normalizeSettings({ disguiseTabs: true, enabled: false })), false);
+});
