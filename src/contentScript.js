@@ -161,7 +161,11 @@ function clearBlur(element) {
 }
 
 function isBlurred(element) {
-    if (!element || !element.tagName || !MEDIA_TAG.test(element.tagName)) return false;
+    if (!element || !element.tagName || !element.dataset) return false;
+    if (element.dataset.nsfwBg === '1') {
+        return siteWideBlur() && element.dataset.nsfwRevealed !== '1' && element.getRootNode() === document;
+    }
+    if (!MEDIA_TAG.test(element.tagName)) return false;
     if (element.classList.contains('nsfw-blur')) return true;
     if (element.dataset.nsfwRevealed === '1' || element.dataset.nsfwSkip === '1') return false;
     if (element.getRootNode() !== document) return false;
@@ -176,7 +180,7 @@ function reveal(element) {
 
 // Undo a reveal: Alt+click on revealed media, or "Blur this again" in the right-click menu.
 function reblur(element) {
-    if (!element || !MEDIA_TAG.test(element.tagName || '')) return;
+    if (!element || !(MEDIA_TAG.test(element.tagName || '') || (element.dataset && element.dataset.nsfwBg === '1'))) return;
     delete element.dataset.nsfwRevealed;
     delete element.dataset.nsfwChecked;
     delete element.dataset.nsfwSkip;
@@ -188,11 +192,11 @@ function reblur(element) {
 
 function mediaAt(event) {
     const path = event.composedPath();
-    const direct = path.find(node => node && node.tagName && MEDIA_TAG.test(node.tagName));
+    const isMedia = node => node && node.tagName && (MEDIA_TAG.test(node.tagName) || (node.dataset && node.dataset.nsfwBg === '1'));
+    const direct = path.find(isMedia);
     if (direct) return direct;
     if (typeof event.clientX !== 'number') return null;
-    return document.elementsFromPoint(event.clientX, event.clientY).slice(0, 6)
-        .find(node => MEDIA_TAG.test(node.tagName)) || null;
+    return document.elementsFromPoint(event.clientX, event.clientY).slice(0, 6).find(isMedia) || null;
 }
 
 // ---- Peek: press and hold blurred media to see it while held (handy on touch screens) ----
@@ -549,6 +553,50 @@ function scan(root) {
     if (domWatcher) findShadowRoots(scope);
 }
 
+// ---- CSS background images (thumbnails drawn as backgrounds), on filtered sites only ----
+
+const BG_SCAN_LIMIT = 3000;
+let bgQueue = [];
+let bgTimer = null;
+
+function hasBackgroundImage(element) {
+    const image = getComputedStyle(element).backgroundImage;
+    return Boolean(image) && image !== 'none' && image.includes('url(');
+}
+
+function scanBackgrounds(root) {
+    if (!siteWideBlur() || !root) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    let node = root.nodeType === 1 ? root : walker.nextNode();
+    let seen = 0;
+    while (node && seen < BG_SCAN_LIMIT) {
+        seen += 1;
+        if (!MEDIA_TAG.test(node.tagName) && node !== document.documentElement && node !== document.body
+            && node.dataset && node.dataset.nsfwBg !== '1' && hasBackgroundImage(node)) {
+            const rect = node.getBoundingClientRect();
+            // Big enough to be a picture, and not inside one that's already blurred.
+            if (bigEnoughToCheck(rect.width, rect.height) && !(node.parentElement && node.parentElement.closest('[data-nsfw-bg]'))) {
+                node.dataset.nsfwBg = '1';
+            }
+        }
+        node = walker.nextNode();
+    }
+}
+
+function queueBackgroundScan(root) {
+    if (!siteWideBlur()) return;
+    bgQueue.push(root);
+    if (bgTimer) return;
+    bgTimer = setTimeout(() => {
+        bgTimer = null;
+        const roots = bgQueue;
+        bgQueue = [];
+        roots.forEach(item => {
+            if (item === document || item.isConnected) scanBackgrounds(item === document ? document.documentElement : item);
+        });
+    }, 200);
+}
+
 function siteWideBlur() {
     return filteringActive() && siteListed;
 }
@@ -599,13 +647,17 @@ function rescan() {
     elementsByKey.clear();
     pending.length = 0;
     if (filteringActive()) scan(document);
+    queueBackgroundScan(document);
 }
 
 function onMutations(mutations) {
     if (!filteringActive()) return;
     mutations.forEach(mutation => {
         mutation.addedNodes.forEach(node => {
-            if (node.nodeType === 1) scan(node);
+            if (node.nodeType === 1) {
+                scan(node);
+                queueBackgroundScan(node);
+            }
         });
         const target = mutation.target;
         if (mutation.type === 'attributes' && target && MEDIA_TAG.test(target.tagName)) {
@@ -644,6 +696,8 @@ function watchDom() {
     // look for new ones again once the page has parsed, loaded, and settled.
     const lookForShadowRoots = () => {
         if (filteringActive()) findShadowRoots(document);
+        // Stylesheets have loaded by now, so background images are known.
+        queueBackgroundScan(document);
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', lookForShadowRoots, { once: true });
     window.addEventListener('load', () => {
@@ -731,7 +785,8 @@ function applySiteStatus(response, options = {}) {
     if (!response || response.error) return;
     settings = response;
     captchaFrame = Boolean(response.captchaFrame) || isCaptchaPage();
-    siteListed = Boolean(response.listed) && !captchaFrame;
+    // "Always blur" sites are blurred like filtered ones; only their history is left alone.
+    siteListed = (Boolean(response.listed) || Boolean(response.alwaysBlur)) && !captchaFrame;
     blurAllowed = !response.inExcluded && !response.blurDisabled;
     syncAppearance();
     if (captchaFrame) {

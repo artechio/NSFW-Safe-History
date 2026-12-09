@@ -19,6 +19,13 @@ const BACKUP_KEYS = [
     'blurUntilChecked',
     'disguiseTitle',
     'disguiseIcon',
+    'alwaysBlurSites',
+    'panicSafeUrl',
+    'panicCloseFlagged',
+    'panicMute',
+    'cleanSearches',
+    'searchKeywords',
+    'extraBlocklists',
     'lastCleanRange'
 ];
 

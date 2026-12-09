@@ -10,3 +10,9 @@ html.nsfw-strict video:not([data-nsfw-checked]):not([data-nsfw-revealed]):not([d
     cursor: pointer;
     transition: filter 0.2s ease;
 }
+
+/* Pictures drawn as CSS backgrounds on filtered sites. */
+html.nsfw-site [data-nsfw-bg]:not([data-nsfw-revealed]):not([data-nsfw-peek]) {
+    filter: blur(var(--blur-intensity, 20px)) !important;
+    cursor: pointer;
+}

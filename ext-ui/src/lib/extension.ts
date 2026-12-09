@@ -19,6 +19,13 @@ export type ExtensionSettings = {
   disguiseTitle: string
   disguiseIcon: "blank" | "document" | "search"
   pausedUntil: number
+  alwaysBlurSites: string[]
+  panicSafeUrl: string
+  panicCloseFlagged: boolean
+  panicMute: boolean
+  cleanSearches: boolean
+  searchKeywords: string[]
+  extraBlocklists: string[]
 }
 
 export const SETTINGS_KEY = "settings"
@@ -31,6 +38,7 @@ export type SiteStatus = ExtensionSettings & {
   inExcluded?: boolean
   captchaFrame?: boolean
   blurDisabled?: boolean
+  alwaysBlur?: boolean
   aiBlur?: boolean
   hostname?: string
   tabHostname?: string
@@ -50,7 +58,7 @@ function sendMessage<T>(message: Record<string, unknown>): Promise<T> {
 }
 
 export function getSettings() {
-  return sendMessage<ExtensionSettings & { error?: string }>({
+  return sendMessage<ExtensionSettings & { error?: string; locked?: boolean }>({
     action: "GET_SETTINGS",
   })
 }
@@ -60,7 +68,7 @@ export function getSiteStatus(hostname: string) {
 }
 
 export function updateSettings(settings: Partial<ExtensionSettings>) {
-  return sendMessage<ExtensionSettings & { error?: string }>({
+  return sendMessage<ExtensionSettings & { error?: string; locked?: boolean }>({
     action: "UPDATE_SETTINGS",
     settings,
   })
@@ -74,11 +82,40 @@ export function clearHistory(range: CleanRange) {
 }
 
 export function setSiteFilter(hostname: string, enabled: boolean) {
-  return sendMessage<SiteStatus & { deleted?: number }>({
+  return sendMessage<SiteStatus & { deleted?: number; locked?: boolean }>({
     action: "SET_SITE_FILTER",
     hostname,
     enabled,
   })
+}
+
+export type BlurMode = "never" | "auto" | "always"
+
+export function setSiteBlurMode(hostname: string, mode: BlurMode) {
+  return sendMessage<SiteStatus & { locked?: boolean }>({
+    action: "SET_SITE_BLUR_MODE",
+    hostname,
+    mode,
+  })
+}
+
+export type LockState = { enabled: boolean; locked: boolean; until: number; error?: string }
+
+export function getLockState() {
+  return sendMessage<LockState>({ action: "GET_LOCK_STATE" })
+}
+
+export function unlock(passcode: string) {
+  return sendMessage<LockState>({ action: "UNLOCK", passcode })
+}
+
+export function lockNow() {
+  return sendMessage<LockState>({ action: "LOCK" })
+}
+
+// An empty passcode removes the lock.
+export function setPasscode(passcode: string) {
+  return sendMessage<LockState>({ action: "SET_PASSCODE", passcode })
 }
 
 export function setSiteBlur(hostname: string, enabled: boolean) {
@@ -117,11 +154,14 @@ export type Capabilities = {
 }
 
 export function snooze(minutes = 15) {
-  return sendMessage<ExtensionSettings & { error?: string }>({ action: "SNOOZE", minutes })
+  return sendMessage<ExtensionSettings & { error?: string; locked?: boolean }>({
+    action: "SNOOZE",
+    minutes,
+  })
 }
 
 export function resume() {
-  return sendMessage<ExtensionSettings & { error?: string }>({ action: "RESUME" })
+  return sendMessage<ExtensionSettings & { error?: string; locked?: boolean }>({ action: "RESUME" })
 }
 
 export function getCapabilities() {
@@ -172,7 +212,7 @@ export function getStats() {
 }
 
 export function exportSettings() {
-  return sendMessage<{ ok: boolean; backup?: unknown; error?: string }>({
+  return sendMessage<{ ok: boolean; backup?: unknown; error?: string; locked?: boolean }>({
     action: "EXPORT_SETTINGS",
   })
 }
@@ -182,6 +222,7 @@ export function importSettings(backup: string) {
     ok: boolean
     settings?: ExtensionSettings
     error?: string
+    locked?: boolean
   }>({ action: "IMPORT_SETTINGS", backup })
 }
 

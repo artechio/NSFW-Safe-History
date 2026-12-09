@@ -2,6 +2,16 @@
 
 All notable changes to NSFW Safe History are documented here.
 
+## [2.4.0] — 2026-12-09
+
+### Added
+- **Blur mode per site** in the popup: *Never*, *Auto* or *Always*. *Always* blurs every image and video on that site, as on filtered sites, without touching its history. Settings has an “Always blur on these sites” list
+- **Large CSS background images** (96 px or more) are now blurred on filtered and always-blur sites. On other sites they are still not checked by the model
+- **Passcode lock** (Settings → Passcode): changing settings, site lists, blur and filter switches, pausing, and import/export need the passcode. It stays unlocked for 10 minutes after you enter it, or until you press *Lock now*. Cleaning history and Panic still work while locked. After 5 wrong tries you wait 30 seconds. It keeps casual hands out; it is not strong security, since anyone who can remove the extension can get around it
+- **Search cleanup** (Settings → Search cleanup, off by default): searches that name a filtered site, or contain words you choose, are removed from history. Works on Google, Bing, DuckDuckGo, Yahoo, Yandex, Ecosia, Brave, Startpage and Baidu
+- **Panic options**: open a page of your choice instead of a blank tab, also close tabs where something was blurred on unfiltered sites, and mute other tabs that are playing sound
+- **More list sources**: add up to 5 https links to extra domain lists. They are downloaded with the main list. A download that would shrink the list by more than half is ignored, so a broken mirror can't empty it
+
 ## [2.3.0] — 2026-12-09
 
 ### Added

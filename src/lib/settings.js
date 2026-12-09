@@ -1,4 +1,5 @@
 const { normalizeDomain } = require('./domains');
+const { normalizeKeywords } = require('./search');
 
 const SETTINGS_KEY = 'settings';
 
@@ -25,6 +26,13 @@ const DEFAULT_SETTINGS = {
     disguiseTitle: '',
     disguiseIcon: 'blank',
     pausedUntil: 0,
+    alwaysBlurSites: [],
+    panicSafeUrl: '',
+    panicCloseFlagged: false,
+    panicMute: false,
+    cleanSearches: false,
+    searchKeywords: [],
+    extraBlocklists: [],
     lastBlocklistUpdate: 0,
     lastCleanRange: 'week'
 };
@@ -40,7 +48,7 @@ const CLEAN_RANGES = {
 const ALL_TIME_LOOKBACK_MS = 400 * 24 * 60 * 60 * 1000;
 
 // Changes to these keys alter what content scripts blur, so only they trigger a rescan.
-const BLUR_KEYS = ['enabled', 'blurEnabled', 'nsfwThreshold', 'customDomains', 'excludedSites', 'blurDisabledSites', 'disguiseTabs', 'blurUntilChecked', 'disguiseTitle', 'disguiseIcon'];
+const BLUR_KEYS = ['enabled', 'blurEnabled', 'nsfwThreshold', 'customDomains', 'excludedSites', 'blurDisabledSites', 'disguiseTabs', 'blurUntilChecked', 'disguiseTitle', 'disguiseIcon', 'alwaysBlurSites'];
 
 function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -58,6 +66,20 @@ function uniqueDomains(values) {
     }
 
     return domains;
+}
+
+const MAX_EXTRA_BLOCKLISTS = 5;
+
+// Only plain http(s) addresses; anything else (javascript:, data:, typos) becomes ''.
+function normalizeWebUrl(value) {
+    const text = String(value || '').trim();
+    if (!text) return '';
+    try {
+        const url = new URL(text);
+        return /^https?:$/.test(url.protocol) && url.hostname.includes('.') ? url.href : '';
+    } catch (error) {
+        return '';
+    }
 }
 
 function normalizeCleanRange(value) {
@@ -89,6 +111,13 @@ function normalizeSettings(raw) {
         disguiseTitle: String(source.disguiseTitle || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60),
         disguiseIcon: DISGUISE_ICONS.includes(source.disguiseIcon) ? source.disguiseIcon : DEFAULT_SETTINGS.disguiseIcon,
         pausedUntil: Math.max(0, Number(source.pausedUntil) || 0),
+        alwaysBlurSites: uniqueDomains(source.alwaysBlurSites),
+        panicSafeUrl: normalizeWebUrl(source.panicSafeUrl),
+        panicCloseFlagged: source.panicCloseFlagged === true,
+        panicMute: source.panicMute === true,
+        cleanSearches: source.cleanSearches === true,
+        searchKeywords: normalizeKeywords(source.searchKeywords),
+        extraBlocklists: [...new Set((source.extraBlocklists || []).map(normalizeWebUrl).filter(url => url.startsWith('https:')))].slice(0, MAX_EXTRA_BLOCKLISTS),
         lastBlocklistUpdate: Number(source.lastBlocklistUpdate) || 0,
         lastCleanRange: normalizeCleanRange(source.lastCleanRange)
     };
@@ -133,5 +162,7 @@ module.exports = {
     historyStartTime,
     historyScanStart,
     blurSettingsChanged,
-    needsContentScript
+    needsContentScript,
+    normalizeWebUrl,
+    MAX_EXTRA_BLOCKLISTS
 };

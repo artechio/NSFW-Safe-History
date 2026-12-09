@@ -98,3 +98,18 @@ test('2.3 settings normalise safely', () => {
     assert.equal(needsContentScript(normalizeSettings({ blurEnabled: true })), true);
     assert.equal(needsContentScript(normalizeSettings({ disguiseTabs: true, enabled: false })), false);
 });
+
+test('2.4 settings keep only safe URLs and clean lists', () => {
+    const { normalizeSettings } = require('../src/lib/settings');
+    const s = normalizeSettings({
+        panicSafeUrl: 'javascript:alert(1)',
+        extraBlocklists: ['http://insecure.example.com/list', 'https://a.example.com/hosts', 'https://a.example.com/hosts', 'nope'],
+        searchKeywords: ['  Foo ', 'x'],
+        alwaysBlurSites: ['Reddit.com', 'bad value']
+    });
+    assert.equal(s.panicSafeUrl, '');
+    assert.deepEqual(s.extraBlocklists, ['https://a.example.com/hosts']);
+    assert.deepEqual(s.searchKeywords, ['foo']);
+    assert.deepEqual(s.alwaysBlurSites, ['reddit.com']);
+    assert.equal(normalizeSettings({ panicSafeUrl: 'https://news.example.com/' }).panicSafeUrl, 'https://news.example.com/');
+});

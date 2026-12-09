@@ -27,6 +27,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   clearHistory,
   getActivePage,
+  getLockState,
   getSiteStatus,
   getSettings,
   getReportUrl,
@@ -36,9 +37,10 @@ import {
   panic,
   resume,
   snooze,
-  setSiteBlur,
+  setSiteBlurMode,
   setSiteFilter,
   updateSettings,
+  type BlurMode,
   type CleanRange,
   type SiteStatus,
   type Stats,
@@ -59,7 +61,8 @@ export function PopupApp() {
   const [range, setRange] = useState<CleanRange>("week")
   const [stats, setStats] = useState<Stats | null>(null)
   const [showStats, setShowStats] = useState(true)
-  const [siteBlur, setSiteBlurState] = useState(true)
+  const [siteBlur, setSiteBlurState] = useState<BlurMode>("auto")
+  const [locked, setLocked] = useState(false)
   const [aiBlur, setAiBlur] = useState(true)
   const [confirmAll, setConfirmAll] = useState(false)
   const [panicking, setPanicking] = useState(false)
@@ -85,6 +88,9 @@ export function PopupApp() {
       })
       .catch(() => toast.error("Could not load settings"))
       .finally(() => setLoading(false))
+    getLockState()
+      .then((state) => setLocked(Boolean(state.locked)))
+      .catch(() => {})
     getStats()
       .then((response) => {
         if (!response.error) setStats(response)
@@ -94,7 +100,7 @@ export function PopupApp() {
 
   function applyStatus(status: SiteStatus | null) {
     setFilterSite(Boolean(status?.filterActive))
-    setSiteBlurState(!status?.blurDisabled)
+    setSiteBlurState(status?.blurDisabled ? "never" : status?.alwaysBlur ? "always" : "auto")
   }
 
   useEffect(() => {
@@ -133,6 +139,10 @@ export function PopupApp() {
     setFilterSite(checked)
     try {
       const status = await setSiteFilter(host, checked)
+      if (status.locked) {
+        setFilterSite(!checked)
+        return lockedToast()
+      }
       if (status.error) throw new Error(status.error)
       setFilterSite(Boolean(status.filterActive))
       const deleted = Number(status.deleted) || 0
@@ -152,14 +162,26 @@ export function PopupApp() {
     }
   }
 
-  async function onSiteBlurChange(checked: boolean) {
-    if (!host || !pageSupported) return
-    setSiteBlurState(checked)
+  function lockedToast() {
+    setLocked(true)
+    toast.error("Settings are locked. Unlock them in Settings first.")
+  }
+
+  async function onSiteBlurChange(mode: BlurMode) {
+    if (!host || !pageSupported || !mode) return
+    const previous = siteBlur
+    setSiteBlurState(mode)
     try {
-      const status = await setSiteBlur(host, checked)
+      const status = await setSiteBlurMode(host, mode)
+      if (status.locked) {
+        setSiteBlurState(previous)
+        lockedToast()
+        return
+      }
       if (status.error) throw new Error(status.error)
-      setSiteBlurState(!status.blurDisabled)
+      applyStatus(status)
     } catch {
+      setSiteBlurState(previous)
       toast.error("Could not update this site")
     }
   }
@@ -167,6 +189,7 @@ export function PopupApp() {
   async function onSnooze() {
     try {
       const next = pausedUntil ? await resume() : await snooze(15)
+      if (next.locked) return lockedToast()
       if (next.error) throw new Error(next.error)
       setEnabled(Boolean(next.enabled))
       setPausedUntil(Number(next.pausedUntil) || 0)
@@ -205,7 +228,11 @@ export function PopupApp() {
   async function onBlurChange(checked: boolean) {
     setBlurEnabled(checked)
     try {
-      await updateSettings({ blurEnabled: checked })
+      const response = await updateSettings({ blurEnabled: checked })
+      if (response?.locked) {
+        setBlurEnabled(!checked)
+        lockedToast()
+      }
     } catch {
       toast.error("Could not update blur")
     }
@@ -292,6 +319,17 @@ export function PopupApp() {
           </Badge>
         </header>
 
+        {locked && !loading ? (
+          <div className="bg-muted/50 flex items-center justify-between gap-2 rounded-lg px-3 py-2">
+            <p className="text-[11px] leading-snug">
+              Settings are locked with a passcode. Cleaning and Panic still work.
+            </p>
+            <Button size="sm" variant="outline" onClick={() => chrome.runtime.openOptionsPage()}>
+              Unlock
+            </Button>
+          </div>
+        ) : null}
+
         {!enabled && !loading && pausedUntil ? (
           <div className="bg-muted/50 flex items-center justify-between gap-2 rounded-lg px-3 py-2">
             <p className="text-[11px] leading-snug">
@@ -344,15 +382,37 @@ export function PopupApp() {
           </CardHeader>
           {pageSupported && blurEnabled && enabled ? (
             <CardContent className="flex flex-col gap-2 pt-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col gap-1.5">
                 <span className="text-[12px] leading-snug">Blur on this site</span>
-                <Switch
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
                   size="sm"
-                  checked={siteBlur}
+                  spacing={2}
+                  value={siteBlur}
+                  onValueChange={(value) => onSiteBlurChange(value as BlurMode)}
+                  className="grid w-full grid-cols-3"
                   disabled={loading}
-                  onCheckedChange={onSiteBlurChange}
                   aria-label="Blur on this site"
-                />
+                >
+                  <ToggleGroupItem value="never" className="w-full" title="Never blur this site">
+                    Never
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="auto"
+                    className="w-full"
+                    title="Blur what the on-device check finds"
+                  >
+                    Auto
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="always"
+                    className="w-full"
+                    title="Blur all images and videos"
+                  >
+                    Always
+                  </ToggleGroupItem>
+                </ToggleGroup>
               </div>
               {!filterSite && aiBlur ? (
                 <button
