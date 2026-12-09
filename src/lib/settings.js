@@ -18,6 +18,7 @@ const DEFAULT_SETTINGS = {
     showStats: true,
     siteDataOnClose: 'off',
     cleanDownloads: false,
+    showContextMenu: true,
     lastBlocklistUpdate: 0,
     lastCleanRange: 'week'
 };
@@ -77,6 +78,7 @@ function normalizeSettings(raw) {
         showStats: source.showStats !== false,
         siteDataOnClose: SITE_DATA_MODES.includes(source.siteDataOnClose) ? source.siteDataOnClose : DEFAULT_SETTINGS.siteDataOnClose,
         cleanDownloads: source.cleanDownloads === true,
+        showContextMenu: source.showContextMenu !== false,
         lastBlocklistUpdate: Number(source.lastBlocklistUpdate) || 0,
         lastCleanRange: normalizeCleanRange(source.lastCleanRange)
     };

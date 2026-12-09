@@ -25,8 +25,10 @@ async function loadImage(url) {
         return image;
     }
 
-    // Send the user's cookies like the page did, so images behind a login can still be checked.
-    const response = await fetch(url, { credentials: 'include', cache: 'force-cache' });
+    // Never with cookies: the page picks this URL, and a cookie-bearing request from the
+    // extension would bypass third-party cookie blocking. Same-origin and login-only images are
+    // captured in the page instead, so they still get checked.
+    const response = await fetch(url, { credentials: 'omit', cache: 'force-cache' });
     if (!response.ok) throw new Error(`Image fetch failed (${response.status})`);
     const blob = await response.blob();
     if (blob.type && !blob.type.startsWith('image/') && blob.type !== 'application/octet-stream') {
@@ -36,6 +38,12 @@ async function loadImage(url) {
 }
 
 async function classifyUrl(url) {
+    // Test builds only (see webpack.config.js): images whose URL holds this marker score as
+    // explicit, so the end-to-end tests can check a real positive result end to end.
+    if (typeof __E2E__ !== 'undefined' && __E2E__ && url.includes('e2e-nsfw')) {
+        await getModel();
+        return [{ className: 'Porn', probability: 0.99 }, { className: 'Neutral', probability: 0.01 }];
+    }
     const source = await loadImage(url);
     const width = source.naturalWidth || source.width;
     const height = source.naturalHeight || source.height;

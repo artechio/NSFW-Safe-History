@@ -78,6 +78,9 @@ export function OptionsApp() {
   const mobile = useMemo(isMobileBrowser, [])
   const [shortcuts, setShortcuts] = useState<Shortcut[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
+  // Which list boxes the user has edited since the last load or save. Only those are saved,
+  // so a site added from the popup meanwhile isn't overwritten by stale text here.
+  const dirty = useRef({ customDomains: false, excludedSites: false, blurDisabledSites: false })
   const version = useMemo(() => chrome.runtime.getManifest().version, [])
 
   function applySettings(response: ExtensionSettings & { error?: string }) {
@@ -86,6 +89,7 @@ export function OptionsApp() {
     setCustomDomains((response.customDomains || []).join("\n"))
     setExcludedSites((response.excludedSites || []).join("\n"))
     setBlurDisabledSites((response.blurDisabledSites || []).join("\n"))
+    dirty.current = { customDomains: false, excludedSites: false, blurDisabledSites: false }
   }
 
   useEffect(() => {
@@ -104,7 +108,13 @@ export function OptionsApp() {
         getSettings()
           .then((latest) => {
             if (latest.error) return
-            // Keep unsaved text in the list boxes; refresh only the switches.
+            // Refresh list boxes the user hasn't touched; keep unsaved edits in the others.
+            if (!dirty.current.customDomains)
+              setCustomDomains((latest.customDomains || []).join("\n"))
+            if (!dirty.current.excludedSites)
+              setExcludedSites((latest.excludedSites || []).join("\n"))
+            if (!dirty.current.blurDisabledSites)
+              setBlurDisabledSites((latest.blurDisabledSites || []).join("\n"))
             setSettings((current) =>
               current
                 ? {
@@ -154,16 +164,15 @@ export function OptionsApp() {
     if (!settings) return
     setSaving(true)
     try {
-      const next = await updateSettings({
-        enabled: settings.enabled,
-        autoDeleteHistory: settings.autoDeleteHistory,
-        blurEnabled: settings.blurEnabled,
+      // Switches save as soon as they change; Save covers the numbers and edited lists.
+      const patch: Partial<ExtensionSettings> = {
         blurIntensity: Number(settings.blurIntensity),
         nsfwThreshold: Number(settings.nsfwThreshold),
-        customDomains: lines(customDomains),
-        excludedSites: lines(excludedSites),
-        blurDisabledSites: lines(blurDisabledSites),
-      })
+      }
+      if (dirty.current.customDomains) patch.customDomains = lines(customDomains)
+      if (dirty.current.excludedSites) patch.excludedSites = lines(excludedSites)
+      if (dirty.current.blurDisabledSites) patch.blurDisabledSites = lines(blurDisabledSites)
+      const next = await updateSettings(patch)
       if (next.error) throw new Error(next.error)
       applySettings(next)
       toast.success("Settings saved")
@@ -370,6 +379,27 @@ export function OptionsApp() {
                 />
               </Field>
 
+              <Field orientation="horizontal" className="justify-between gap-4">
+                <FieldContent className="min-w-0">
+                  <FieldLabel htmlFor="showContextMenu">Show the right-click menu</FieldLabel>
+                  <FieldDescription>
+                    Adds this extension’s entries to the menu on every page. Turn off on a shared
+                    computer.
+                  </FieldDescription>
+                </FieldContent>
+                <Switch
+                  id="showContextMenu"
+                  className="shrink-0"
+                  checked={settings.showContextMenu}
+                  onCheckedChange={(checked) =>
+                    persistToggle(
+                      { showContextMenu: checked },
+                      { ...settings, showContextMenu: checked },
+                    )
+                  }
+                />
+              </Field>
+
               <Field>
                 <FieldContent>
                   <FieldLabel>When a filtered tab closes, also clear</FieldLabel>
@@ -503,7 +533,10 @@ export function OptionsApp() {
           <CardContent>
             <Textarea
               value={customDomains}
-              onChange={(event) => setCustomDomains(event.target.value)}
+              onChange={(event) => {
+                dirty.current.customDomains = true
+                setCustomDomains(event.target.value)
+              }}
               rows={5}
               spellCheck={false}
               placeholder="example.com"
@@ -521,7 +554,10 @@ export function OptionsApp() {
           <CardContent>
             <Textarea
               value={excludedSites}
-              onChange={(event) => setExcludedSites(event.target.value)}
+              onChange={(event) => {
+                dirty.current.excludedSites = true
+                setExcludedSites(event.target.value)
+              }}
               rows={5}
               spellCheck={false}
               placeholder="adult.example.com"
@@ -540,7 +576,10 @@ export function OptionsApp() {
           <CardContent>
             <Textarea
               value={blurDisabledSites}
-              onChange={(event) => setBlurDisabledSites(event.target.value)}
+              onChange={(event) => {
+                dirty.current.blurDisabledSites = true
+                setBlurDisabledSites(event.target.value)
+              }}
               rows={4}
               spellCheck={false}
               placeholder="photos.example.com"

@@ -8,24 +8,27 @@ All notable changes to NSFW Safe History are documented here.
 - **Panic** (popup button, **Alt+Shift+X**, or right-click menu): closes every tab on a filtered site and removes today’s matching visits. A blank tab is left in any window that would otherwise close
 - **Don’t blur on this site**: a switch in the popup and a list in Settings. History filtering still applies on those sites
 - **Disguise filtered tabs** (Settings → Privacy, off by default): filtered sites show as “New Tab” with a blank icon in the tab strip
-- **Clean up after a filtered tab closes**: visits from that tab are removed again once it closes or moves to another site. You can also clear that site’s cache, or everything including sign-in, when its last tab closes (asks for the optional “browsing data” permission)
+- **Clean up after a filtered tab closes**: visits from that tab are removed again once it closes or moves to another site. You can also clear that site’s cache, or everything including sign-in, when its last tab on that site closes (asks for the optional “browsing data” permission). Leaving the site in the same tab never clears data, so a hop to a login or payment page keeps working
 - **Clean the downloads list** (optional “downloads” permission): downloads from filtered sites are removed from the browser’s download list. Files stay on disk
-- Right-click menu: filter or unfilter this site, turn blur on or off for this site, and panic
+- Right-click menu: filter or unfilter this site, turn blur on or off for this site, and panic. It can be turned off in Settings → Privacy
 - Settings to hide the toolbar dot and the cleanup counts in the popup
 - “Something blurred by mistake? Report it” link in the popup. It opens a GitHub issue with only the site’s hostname filled in
 - Media inside web components (open shadow roots) and in `about:blank` ad frames is now checked
 - Playing videos on ordinary sites are checked again now and then (after 5s, 15s, 45s, then every 2 minutes), not just once
-- End-to-end tests that load the built extension in Chromium, run in CI
+- End-to-end tests that load the built extension in Chromium, run in CI. A separate test build checks that the model really blurs a flagged image, including right after a cold start
 
 ### Changed
-- **Settings are now stored only on this device.** Up to 2.1 they were kept in synced storage, so your site lists went to your browser account. They move over automatically the first time 2.2 runs, and the synced copy is deleted
-- Filtered sites are blurred from the first paint: the script now starts before the page loads, and listed sites use one stylesheet rule instead of marking each image
+- **Settings are now stored only on this device.** Up to 2.1 they were kept in synced storage, so your site lists went to your browser account. They are copied over the first time 2.2 runs. The old synced copy is left untouched for now, so other devices still on 2.1 keep their settings, and 2.2 never writes to it
+- Filtered sites are blurred much earlier: the script now starts before the page loads, and listed sites use one stylesheet rule instead of marking each image. Right after the browser starts, the first page can still paint before the list has loaded
 - The model now looks at a centred square of each image instead of a squashed copy, which makes it more accurate on wide or tall images
-- Images from the same site and `blob:` images are read in the page, so they aren’t downloaded a second time. Other images are fetched with the site’s cookies, so images behind a login are checked too
+- Images from the same site and `blob:` images are read in the page, so they aren’t downloaded a second time and images behind a login are checked too. Other images are fetched again without cookies, as before
 - Images smaller than 96px on screen are skipped on ordinary sites (avatars, emoji, icons)
 - With Data Saver on, ordinary sites’ images are not downloaded again for checking
 - The model stays loaded between checks and unloads after 5 idle minutes. Up to two images are checked at the same time
 - The toolbar badge, popup and settings react only to the changes they need. Changing blur strength no longer rescans every open page
+- Web pages no longer get your settings or site lists: the extension’s storage is closed to page scripts, and each page is told only its own status
+- Shortcuts and menu entries do nothing while the extension is turned off, like the popup
+- Disguised tabs use the browser’s own wording (“New tab” in Edge)
 - On mobile browsers (Edge for Android), the popup fills the sheet’s full width, and Settings hides the keyboard-shortcut section
 
 ### Fixed
@@ -37,6 +40,15 @@ All notable changes to NSFW Safe History are documented here.
 - The per-page list of images waiting for a result was never emptied
 - Any change in settings made every open page scan all its images again
 - Web pages could send privileged messages (change settings, clear history) through the content-script channel. Only the extension’s own pages can now
+- A button or link sitting over blurred media (an age-gate “Enter”, a dialog’s close button) needed two clicks and revealed the image underneath
+- Media inside web components stayed blurred after turning blur off for the site or everywhere
+- “Save settings” could put back a site list that had just been changed from the popup or right-click menu
+- Two quick setting changes could overwrite each other
+- “Filter this site” did nothing on a subdomain when its parent domain was in your own list or exceptions
+- Turning off an optional feature’s permission (or importing a backup without it) left its switch on while it did nothing
+- Panic missed tabs that were still loading
+- Videos with a poster image are also checked frame by frame once they play
+- Image checks could fail right after the model unloaded (two images at once raced to load it), and a failed check counted as “safe”. Failures are now retried
 - Images inside captcha frames hosted on a big site’s path (for example `google.com/recaptcha`) could be blurred on filtered sites
 - `package.json` still had placeholder repository and author fields
 

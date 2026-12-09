@@ -54,7 +54,25 @@ function isExcluded(hostname, excludedSites) {
     return hostMatches(hostname, excludedSet);
 }
 
+// Common two-part public suffixes. Not a full Public Suffix List, but enough to avoid treating
+// every *.co.uk site as one site. Cookies are cleared per registrable domain, so this is the
+// unit used to decide whether a site is still open in another tab.
+const TWO_PART_SUFFIXES = new Set([
+    'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'co.jp', 'ne.jp', 'or.jp', 'com.au', 'net.au', 'org.au',
+    'co.nz', 'co.za', 'com.br', 'com.mx', 'com.ar', 'com.tr', 'com.cn', 'com.hk', 'com.tw', 'com.sg',
+    'co.in', 'co.kr', 'co.il', 'co.id', 'com.my', 'com.ph', 'com.vn', 'com.ua', 'com.pl', 'co.ir', 'ac.ir'
+]);
+
+function siteKey(hostname) {
+    const host = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
+    const parts = host.split('.').filter(Boolean);
+    if (parts.length <= 2) return parts.join('.');
+    const lastTwo = parts.slice(-2).join('.');
+    return TWO_PART_SUFFIXES.has(lastTwo) ? parts.slice(-3).join('.') : lastTwo;
+}
+
 module.exports = {
+    siteKey,
     BLOCKLIST_URL,
     BLOCKLIST_INTERVAL_MS,
     parseHosts,

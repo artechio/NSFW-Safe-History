@@ -6,12 +6,13 @@
   "scripts": {
     "build": "webpack --mode production && npm run build --prefix ext-ui",
     "build:core": "webpack --mode production",
+    "build:e2e": "webpack --mode production --env e2e",
     "build:ui": "npm run build --prefix ext-ui",
     "pack:crx": "node scripts/pack-crx.js",
     "dev": "webpack --mode development --watch",
     "dev:ui": "npm run dev --prefix ext-ui",
     "test": "node --test",
-    "test:e2e": "node --test --test-concurrency=1 \"e2e/*.e2e.js\"",
+    "test:e2e": "npm run build:e2e && node --test --test-concurrency=1 \"e2e/*.e2e.js\"",
     "update-blocklist": "node scripts/update-blocklist.js",
     "download-model": "node scripts/download-model.js",
     "generate-icons": "node scripts/generate-icons.js"

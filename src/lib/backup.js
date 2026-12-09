@@ -14,7 +14,7 @@ const BACKUP_KEYS = [
     'showBadge',
     'showStats',
     'siteDataOnClose',
-    'cleanDownloads',
+    'cleanDownloads', 'showContextMenu',
     'lastCleanRange'
 ];
 

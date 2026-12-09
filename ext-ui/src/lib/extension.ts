@@ -14,6 +14,7 @@ export type ExtensionSettings = {
   showStats: boolean
   siteDataOnClose: "off" | "cache" | "all"
   cleanDownloads: boolean
+  showContextMenu: boolean
 }
 
 export const SETTINGS_KEY = "settings"

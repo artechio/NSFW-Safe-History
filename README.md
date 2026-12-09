@@ -74,12 +74,12 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 - **Toolbar badge:** a small dot shows that the current tab is filtered, without naming why. `OFF` shows while the extension is paused. You can hide the dot and the counts.
 - **Clean-up on close:** when a filtered tab closes or moves on, its visits are removed again. You can also clear that site's cache, or everything including sign-in.
 - **Panic:** closes all filtered tabs (leaving a blank tab so the window stays open) and removes today's matching visits.
-- **Right-click menu:** filter this site, turn blur off for this site, or panic.
+- **Right-click menu:** filter this site, turn blur off for this site, or panic. You can hide it in Settings.
 
 ### Privacy options
 
-- **Disguise filtered tabs:** filtered sites show as "New Tab" with a blank icon in the tab strip.
-- **Clear site data when a filtered tab closes:** cache only, or everything. Uses the optional *browsing data* permission, which is asked for only when you turn this on.
+- **Disguise filtered tabs:** filtered sites show as a blank new tab ("New tab" in Edge) with a blank icon in the tab strip.
+- **Clear site data when a filtered tab closes:** cache only, or everything, once no tab on that site is left open. Uses the optional *browsing data* permission, which is asked for only when you turn this on.
 - **Clean the downloads list:** removes downloads from filtered sites from the browser's download list. Files stay on disk. Uses the optional *downloads* permission.
 
 ### On mobile
@@ -115,8 +115,8 @@ To change them, open **Settings → Keyboard shortcuts → Change shortcuts**, o
 
 - **Nothing is uploaded.** Image pixels, page contents and your history are never sent anywhere.
 - **Classification is local.** It runs in an offscreen extension page using [nsfwjs](https://github.com/infinitered/nsfwjs) and TensorFlow.js. The model ships inside the extension.
-- **Settings stay on this device.** They are not synced to your browser account (2.2 moves older synced settings over and deletes the synced copy).
-- **To classify an image,** same-site images are read in the page. Others may be fetched again from the site that served them, with that site's cookies, so login-only images can be checked. With Data Saver on, they aren't fetched again.
+- **Settings stay on this device.** They are not synced to your browser account, and web pages can't read them.
+- **To classify an image,** same-site images are read in the page. Others may be fetched again from the site that served them, without cookies. With Data Saver on, they aren't fetched again.
 - **One request of its own:** the weekly download of the public [Steven Black porn-only hosts list](https://github.com/StevenBlack/hosts). No user data is sent with it.
 - **No accounts, no analytics, no ads.**
 
@@ -156,7 +156,7 @@ Load the `dist/` folder as an unpacked extension.
 
 | Script | What it does |
 | --- | --- |
-| `npm run test:e2e` | Load the built `dist/` in headless Chromium and check blur, reveal, captcha, disguise, history and panic on test pages (needs Playwright's Chromium: `npx playwright install chromium`) |
+| `npm run test:e2e` | Make a test build (`dist-e2e/`) and load it in headless Chromium and check blur, reveal, captcha, disguise, history and panic on test pages (needs Playwright's Chromium: `npx playwright install chromium`) |
 | `npm run dev` / `npm run dev:ui` | Watch builds for the core scripts and the popup/options UI |
 | `npm run update-blocklist` | Refresh `assets/blocklist.txt` from the Steven Black list |
 | `npm run download-model` | Refresh the bundled MobileNet weights in `assets/model/` |
@@ -169,7 +169,7 @@ src/background.js     service worker: history, blocklist, badge, shortcuts, menu
 src/contentScript.js  finds media on the page and applies blur
 src/offscreen.js      runs the nsfwjs model
 src/lib/              pure helpers (domains, settings, stats, backup, LRU); unit-tested in test/
-e2e/                  Playwright end-to-end tests against dist/
+e2e/                  Playwright end-to-end tests (against the dist-e2e/ test build)
 ext-ui/               popup and settings pages (Vite, React, Tailwind, shadcn/ui)
 ```
 

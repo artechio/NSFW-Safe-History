@@ -1,4 +1,4 @@
-// End-to-end checks against the built extension (run `npm run build` first).
+// End-to-end checks against the test build of the extension (`npm run test:e2e` builds it).
 // Pages are served from memory for made-up hosts, so no real site is contacted.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -8,7 +8,8 @@ const path = require('path');
 const { chromium } = require('playwright');
 const sharp = require('sharp');
 
-const DIST = path.resolve(__dirname, '..', 'dist');
+const DIST = path.resolve(__dirname, '..', 'dist-e2e');
+const RELEASE = path.resolve(__dirname, '..', 'dist');
 const FILTERED = 'filtered.example.com';
 const PLAIN = 'plain.example.com';
 
@@ -28,8 +29,14 @@ const PAGES = {
         <img id="tiny" src="/img/tiny.png" width="24" height="24">
         <iframe id="captcha" src="https://www.google.com/recaptcha/api2/anchor" width="320" height="320"></iframe>
         <div id="host"></div>
+        <div style="position:relative;width:300px;height:300px">
+            <img id="behind" src="/img/big.png?behind" width="300" height="300">
+            <button id="enter" style="position:absolute;left:100px;top:130px">Enter</button>
+        </div>
         <script>
             window.clicks = 0;
+            window.entered = 0;
+            document.getElementById('enter').addEventListener('click', () => { window.entered += 1; });
             document.getElementById('link').addEventListener('click', () => { window.clicks += 1; });
             // Attached a moment after the host is inserted, as many web components do.
             setTimeout(() => {
@@ -37,6 +44,11 @@ const PAGES = {
                 shadow.innerHTML = '<img id="shadowed" src="/img/big.png?shadow" width="200" height="200">';
             }, 150);
         </script>`, 'Secret gallery'),
+    // Cross-origin images, so the URL (with its test marker) is what gets classified.
+    '/flagged.html': page(`
+        <img id="flagA" src="https://cdn.example.com/img/e2e-nsfw-a.png" width="300" height="300">
+        <img id="flagB" src="https://cdn.example.com/img/e2e-nsfw-b.png" width="300" height="300">
+        <img id="clean" src="https://cdn.example.com/img/clean.png" width="300" height="300">`),
     '/plain.html': page(`
         <img id="photo" src="/img/big.png" width="300" height="300">
         <img id="icon" src="/img/tiny.png" width="24" height="24">`)
@@ -98,7 +110,7 @@ async function filterValue(target, selector) {
 }
 
 before(async () => {
-    assert.ok(fs.existsSync(path.join(DIST, 'manifest.json')), 'Run npm run build first');
+    assert.ok(fs.existsSync(path.join(DIST, 'manifest.json')), 'Run npm run build && npm run build:e2e first');
     await makeAssets();
     await launch();
 });
@@ -119,6 +131,39 @@ test('settings live in local storage, not the synced account', async () => {
     assert.deepEqual(stored.local.settings.customDomains, [FILTERED]);
     assert.deepEqual(stored.sync, {});
     await ext.close();
+});
+
+test('the release build has no test hook', () => {
+    const offscreen = fs.readFileSync(path.join(RELEASE, 'offscreen.js'), 'utf8');
+    assert.ok(!offscreen.includes('e2e-nsfw'));
+});
+
+// Runs before any other model check, so it also covers the cold start: two images arrive at
+// once while the offscreen document doesn't exist yet.
+test('the model blurs flagged images on an ordinary site, from a cold start', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${PLAIN}/flagged.html`);
+    await tab.waitForFunction(() =>
+        document.getElementById('flagA').classList.contains('nsfw-blur')
+        && document.getElementById('flagB').classList.contains('nsfw-blur'), null, { timeout: 30000 });
+    await tab.waitForTimeout(1500);
+    assert.equal(await tab.locator('#clean').evaluate(el => el.classList.contains('nsfw-blur')), false);
+    assert.equal(await tab.evaluate(() => document.documentElement.classList.contains('nsfw-site')), false);
+
+    // One click reveals; the tooltip the image had before is restored.
+    await tab.click('#flagA');
+    assert.equal(await filterValue(tab, '#flagA'), 'none');
+    await tab.close();
+});
+
+test('a button over blurred media still works and reveals nothing', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html`);
+    await tab.waitForFunction(() => document.documentElement.classList.contains('nsfw-site'));
+    await tab.click('#enter');
+    assert.equal(await tab.evaluate(() => window.entered), 1);
+    assert.match(await filterValue(tab, '#behind'), /blur/);
+    await tab.close();
 });
 
 test('a filtered site is blurred, revealed with one click, then clicks go through', async () => {
@@ -157,6 +202,24 @@ test('media inside open shadow roots is blurred too', async () => {
         const img = document.getElementById('host').shadowRoot.getElementById('shadowed');
         return img && img.classList.contains('nsfw-blur');
     });
+    await tab.close();
+});
+
+test('turning blur off also unblurs media inside shadow roots', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html`);
+    const shadowBlurred = () => tab.evaluate(() => {
+        const img = document.getElementById('host').shadowRoot?.getElementById('shadowed');
+        return Boolean(img && img.classList.contains('nsfw-blur'));
+    });
+    await tab.waitForFunction(() => document.getElementById('host').shadowRoot?.getElementById('shadowed')?.classList.contains('nsfw-blur'));
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurEnabled: false } });
+    await tab.waitForFunction(() => !document.getElementById('host').shadowRoot.getElementById('shadowed').classList.contains('nsfw-blur'));
+    assert.equal(await shadowBlurred(), false);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurEnabled: true } });
+    await tab.waitForFunction(() => document.getElementById('host').shadowRoot.getElementById('shadowed').classList.contains('nsfw-blur'));
+    await ext.close();
     await tab.close();
 });
 

@@ -1,5 +1,5 @@
-const { parseHosts, hostMatches, isExcluded, BLOCKLIST_URL, BLOCKLIST_INTERVAL_MS } = require('./lib/domains');
-const { SETTINGS_KEY, normalizeSettings, historyScanStart, normalizeCleanRange } = require('./lib/settings');
+const { parseHosts, hostMatches, isExcluded, siteKey, BLOCKLIST_URL, BLOCKLIST_INTERVAL_MS } = require('./lib/domains');
+const { SETTINGS_KEY, normalizeSettings, historyScanStart, normalizeCleanRange, blurSettingsChanged } = require('./lib/settings');
 const { isNsfwPrediction } = require('./lib/scores');
 const { readDomains, writeDomains } = require('./lib/blocklistDb');
 const { hostLooksLikeCaptcha, urlLooksLikeCaptcha } = require('./lib/captcha');
@@ -38,18 +38,26 @@ const imageCache = new LruCache(IMAGE_CACHE_LIMIT);
 let statsWrite = Promise.resolve();
 let sweepWrite = Promise.resolve();
 let downloadsWatched = false;
+let settingsWrite = Promise.resolve();
 
-// Settings live in local storage only. Up to 2.1 they were in sync storage, which sent the
-// user's own site lists to their browser account; the first read moves them over.
+// Settings live in local storage only. Up to 2.1 they were in sync storage; the first read
+// copies them over. The synced copy is left in place for now, because other devices on the
+// same account may still run 2.1 and read it; 2.2 never writes to it again.
 function loadStoredSettings() {
     if (!settingsLoad) {
         settingsLoad = (async () => {
             const local = await chrome.storage.local.get(SETTINGS_KEY);
             if (local[SETTINGS_KEY]) return normalizeSettings(local[SETTINGS_KEY]);
-            const synced = await chrome.storage.sync.get(null).catch(() => ({}));
+            let synced;
+            try {
+                synced = await chrome.storage.sync.get(null);
+            } catch (error) {
+                // Don't store defaults over settings we couldn't read; try again on the next load.
+                console.warn('Reading old synced settings failed', error);
+                return normalizeSettings({});
+            }
             const migrated = normalizeSettings(synced);
-            await chrome.storage.local.set({ [SETTINGS_KEY]: migrated });
-            if (Object.keys(synced || {}).length) await chrome.storage.sync.clear().catch(() => {});
+            await chrome.storage.local.set({ [SETTINGS_KEY]: migrated, syncMigratedAt: Date.now() });
             return migrated;
         })().finally(() => {
             settingsLoad = null;
@@ -66,14 +74,17 @@ function getSettings() {
     });
 }
 
+// Saves are queued so two quick changes (popup + shortcut, say) can't overwrite each other.
 function saveSettings(partial) {
-    return getSettings().then(current => {
+    const write = settingsWrite.then(async () => {
+        const current = await getSettings();
         const next = normalizeSettings({ ...current, ...partial });
-        return chrome.storage.local.set({ [SETTINGS_KEY]: next }).then(() => {
-            applySettings(next);
-            return next;
-        });
+        await chrome.storage.local.set({ [SETTINGS_KEY]: next });
+        applySettings(next);
+        return next;
     });
+    settingsWrite = write.catch(() => {});
+    return write;
 }
 
 function applySettings(settings) {
@@ -154,7 +165,8 @@ async function getCapabilities() {
 async function pruneExcludedSites() {
     const settings = await getSettings();
     if (!settings.excludedSites.length || !domainSet.size) return settings;
-    const pruned = settings.excludedSites.filter(site => isInBlocklist(site));
+    // An exception only means something under a listed domain (the blocklist or one you added).
+    const pruned = settings.excludedSites.filter(site => isListed(site));
     if (pruned.length === settings.excludedSites.length) return settings;
     return saveSettings({ excludedSites: pruned });
 }
@@ -250,16 +262,26 @@ function bootBlocklist() {
 
 // The offscreen document is reused across service-worker restarts so the model stays loaded;
 // an alarm closes it after a few idle minutes.
-async function ensureOffscreen() {
-    if (offscreenCreating) return offscreenCreating;
-    if (await chrome.offscreen.hasDocument()) return undefined;
-    offscreenCreating = chrome.offscreen.createDocument({
-        url: 'offscreen.html',
-        reasons: ['BLOBS', 'DOM_SCRAPING'],
-        justification: 'Classify images with an on-device NSFW model'
-    }).finally(() => {
-        offscreenCreating = null;
-    });
+// The promise is stored before the first await, so parallel callers share one creation
+// instead of the second one failing with "only a single offscreen document may be created".
+function ensureOffscreen() {
+    if (!offscreenCreating) {
+        offscreenCreating = (async () => {
+            if (await chrome.offscreen.hasDocument()) return;
+            try {
+                await chrome.offscreen.createDocument({
+                    url: 'offscreen.html',
+                    reasons: ['BLOBS', 'DOM_SCRAPING'],
+                    justification: 'Classify images with an on-device NSFW model'
+                });
+            } catch (error) {
+                // Another context may have created it in the meantime.
+                if (!(await chrome.offscreen.hasDocument())) throw error;
+            }
+        })().finally(() => {
+            offscreenCreating = null;
+        });
+    }
     return offscreenCreating;
 }
 
@@ -299,20 +321,26 @@ function sendToOffscreen(url) {
     });
 }
 
+function withTimeout(promise, ms, message) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 async function requestClassify(url) {
-    await ensureOffscreen();
     touchOffscreen();
     let lastError = null;
-    // A freshly created document may not be listening yet.
     for (let attempt = 0; attempt < 10; attempt += 1) {
         try {
-            return await Promise.race([
-                sendToOffscreen(url),
-                new Promise((_, reject) => setTimeout(() => reject(new Error('Classification timed out')), CLASSIFY_TIMEOUT_MS))
-            ]);
+            // Recreated here too: the idle alarm may have closed the document between attempts.
+            await ensureOffscreen();
+            return await withTimeout(sendToOffscreen(url), CLASSIFY_TIMEOUT_MS, 'Classification timed out');
         } catch (error) {
             lastError = error;
-            if (!/Receiving end does not exist|No response/i.test(error.message)) break;
+            // A freshly created document may not be listening yet.
+            if (!/Receiving end does not exist|No response|single offscreen/i.test(error.message)) break;
             await new Promise(resolve => setTimeout(resolve, 200));
         }
     }
@@ -323,16 +351,16 @@ async function classifyCached(url, threshold) {
     // Captured frames are unique data URLs; caching them would only push real entries out.
     const cacheable = !url.startsWith('data:');
     const key = `${threshold}|${url}`;
-    if (cacheable && imageCache.has(key)) return imageCache.get(key);
+    if (cacheable && imageCache.has(key)) return { nsfw: imageCache.get(key) };
     try {
         const predictions = await schedule(() => requestClassify(url));
         const nsfw = isNsfwPrediction(predictions, threshold);
         if (cacheable) imageCache.set(key, nsfw);
-        return nsfw;
+        return { nsfw };
     } catch (error) {
-        // Transient failures (timeouts, offscreen restarts) are not cached so the image can be retried.
+        // Failures are reported, not turned into "safe", so the page can try the image again.
         console.warn('Image classification failed', error);
-        return false;
+        return { nsfw: false, error: true };
     }
 }
 
@@ -359,7 +387,7 @@ async function classifyForTab(urls, sender) {
 
     const results = await Promise.all(list.map(async url => {
         if (urlLooksLikeCaptcha(url)) return { url, nsfw: false };
-        return { url, nsfw: await classifyCached(url, settings.nsfwThreshold) };
+        return { url, ...(await classifyCached(url, settings.nsfwThreshold)) };
     }));
     return { results };
 }
@@ -458,15 +486,17 @@ async function setSiteFilter(hostname, enabled) {
     if (!host) throw new Error('No site to filter');
     const settings = await getSettings();
     const included = new Set(settings.customDomains);
-    const excluded = new Set(settings.excludedSites);
-    const inBlocklist = isInBlocklist(host);
+    const covers = site => hostMatches(host, new Set([site]));
+    // Parent entries count too: sub.example.com is covered by an exception or an addition
+    // for example.com, so the toggle has to look at those, not just the exact host.
+    let excluded = new Set(settings.excludedSites);
 
     if (enabled) {
-        excluded.delete(host);
-        if (!inBlocklist) included.add(host);
+        excluded = new Set([...excluded].filter(site => !covers(site)));
+        if (!isInBlocklist(host) && !hostMatches(host, included)) included.add(host);
     } else {
         included.delete(host);
-        if (inBlocklist) excluded.add(host);
+        if (isInBlocklist(host) || hostMatches(host, included)) excluded.add(host);
     }
 
     await saveSettings({ customDomains: [...included], excludedSites: [...excluded] });
@@ -516,6 +546,10 @@ function rememberForSweep(tabId, url) {
     });
 }
 
+function peekSweep(tabId) {
+    return updateSweep(map => [...(map[tabId] || [])]);
+}
+
 function takeSweep(tabId) {
     return updateSweep(map => {
         const list = map[tabId] || [];
@@ -524,22 +558,27 @@ function takeSweep(tabId) {
     });
 }
 
-async function sweepUrls(urls) {
+// History is swept whenever the tab leaves the filtered site. Site data is cleared only when
+// the tab closes: leaving can be a hop to a login, payment or age check that must keep cookies.
+async function sweepUrls(urls, { closed = false } = {}) {
     if (!urls || !urls.length) return;
     const settings = await getSettings();
     if (!settings.enabled) return;
     await new Promise(resolve => setTimeout(resolve, SWEEP_DELAY_MS));
     if (settings.autoDeleteHistory) await deleteAll(urls);
-    await cleanSiteData(urls, settings.siteDataOnClose);
+    if (closed) await cleanSiteData(urls, settings.siteDataOnClose);
 }
 
 async function cleanSiteData(urls, mode) {
     if (mode === 'off' || !chrome.browsingData || !(await hasPermission('browsingData'))) return;
     const origins = [...new Set(urls.map(originOf).filter(Boolean))];
     if (!origins.length) return;
-    // Keep cookies and storage for origins still open in another tab, so the user isn't logged out mid-session.
-    const openOrigins = new Set((await chrome.tabs.query({})).map(tab => originOf(tab.url)));
-    const closed = origins.filter(origin => !openOrigins.has(origin));
+    // Cookies belong to the whole registrable domain, so keep data while any tab on the same
+    // site (a.example.com and b.example.com alike) is still open.
+    const openSites = new Set((await chrome.tabs.query({}))
+        .map(tab => siteKey(hostnameOf(tab.pendingUrl || tab.url)))
+        .filter(Boolean));
+    const closed = origins.filter(origin => !openSites.has(siteKey(hostnameOf(origin))));
     if (!closed.length) return;
     const types = mode === 'all'
         ? { cache: true, cacheStorage: true, cookies: true, indexedDB: true, localStorage: true, serviceWorkers: true, fileSystems: true }
@@ -583,7 +622,8 @@ async function panic() {
     await bootBlocklist();
     const settings = await getSettings();
     const tabs = await chrome.tabs.query({});
-    const targets = tabs.filter(tab => urlIsProtected(tab.url, settings));
+    // A tab still loading has its destination in pendingUrl.
+    const targets = tabs.filter(tab => urlIsProtected(tab.pendingUrl || tab.url, settings));
     const byWindow = new Map();
     for (const tab of tabs) byWindow.set(tab.windowId, (byWindow.get(tab.windowId) || 0) + 1);
     const closingByWindow = new Map();
@@ -592,7 +632,7 @@ async function panic() {
     for (const [windowId, closing] of closingByWindow) {
         if (closing >= byWindow.get(windowId)) await chrome.tabs.create({ windowId, active: true }).catch(() => {});
     }
-    for (const tab of targets) await rememberForSweep(tab.id, tab.url);
+    for (const tab of targets) await rememberForSweep(tab.id, tab.pendingUrl || tab.url);
     if (targets.length) await chrome.tabs.remove(targets.map(tab => tab.id));
     const deleted = await clearMatchingHistory('today');
     return { closed: targets.length, deleted };
@@ -645,8 +685,10 @@ async function toggleSiteBlur(url) {
 }
 
 async function runCommand(command, tab) {
+    const settings = await getSettings();
+    // Same as the popup: with the extension off, shortcuts and menu entries do nothing.
+    if (!settings.enabled) return;
     if (command === 'toggle-blur') {
-        const settings = await getSettings();
         await saveSettings({ blurEnabled: !settings.blurEnabled });
         return;
     }
@@ -661,8 +703,7 @@ async function runCommand(command, tab) {
         return;
     }
     if (command === 'clean-today') {
-        const settings = await getSettings();
-        if (settings.enabled) await clearMatchingHistory('today');
+        await clearMatchingHistory('today');
         return;
     }
     if (command === 'panic') {
@@ -670,9 +711,13 @@ async function runCommand(command, tab) {
     }
 }
 
-function setupContextMenus() {
+async function setupContextMenus() {
     if (!chrome.contextMenus) return;
+    const settings = await getSettings();
     chrome.contextMenus.removeAll(() => {
+        void chrome.runtime.lastError;
+        // Off switch in Settings: on a shared computer the menu entry itself can give things away.
+        if (!settings.showContextMenu) return;
         const contexts = ['page', 'image', 'video', 'frame', 'link'];
         const documentUrlPatterns = ['http://*/*', 'https://*/*'];
         chrome.contextMenus.create({ id: 'nsh-root', title: 'NSFW Safe History', contexts, documentUrlPatterns });
@@ -709,6 +754,12 @@ async function getSiteStatus(frameHostname, tabHostname) {
     };
 }
 
+// What a content script needs to know about its page, and nothing more (no site lists).
+function pageStatus(status) {
+    const fields = ['enabled', 'blurEnabled', 'blurIntensity', 'disguiseTabs', 'listed', 'inExcluded', 'blurDisabled', 'captchaFrame'];
+    return Object.fromEntries(fields.map(key => [key, status[key]]));
+}
+
 function fromExtensionPage(sender) {
     return Boolean(sender && sender.id === chrome.runtime.id && typeof sender.url === 'string'
         && sender.url.startsWith(chrome.runtime.getURL('')));
@@ -736,7 +787,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case 'GET_SITE_STATUS': {
             const tabHostname = (sender.tab && hostnameOf(sender.tab.url)) || message.hostname || '';
             const frameHostname = message.hostname || tabHostname;
-            return respond(getSiteStatus(frameHostname, tabHostname), sendResponse);
+            const status = getSiteStatus(frameHostname, tabHostname);
+            return respond(fromExtensionPage(sender) ? status : status.then(pageStatus), sendResponse);
         }
         case 'UPDATE_SETTINGS':
             return respond(saveSettings(message.settings || {}).then(async settings => {
@@ -756,7 +808,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case 'EXPORT_SETTINGS':
             return respond(getSettings().then(settings => ({ ok: true, backup: exportSettings(settings, chrome.runtime.getManifest().version) })), sendResponse, { ok: false });
         case 'IMPORT_SETTINGS':
-            return respond(Promise.resolve().then(() => saveSettings(parseBackup(message.backup))).then(settings => ({ ok: true, settings })), sendResponse, { ok: false });
+            return respond(Promise.resolve()
+                .then(() => saveSettings(parseBackup(message.backup)))
+                .then(() => enforcePermissions())
+                .then(settings => ({ ok: true, settings })), sendResponse, { ok: false });
         case 'GET_STATS':
             return respond(getStats(), sendResponse);
         case 'REPORT_URL':
@@ -798,13 +853,30 @@ chrome.alarms.onAlarm.addListener(alarm => {
     }
 });
 
+// Pages can't read extension storage (see the access level below), so they are told about
+// changes here and ask for their own status. Only blur-relevant changes make them rescan.
+async function notifyTabs(rescan) {
+    const tabs = await chrome.tabs.query({});
+    await Promise.all(tabs.map(tab => chrome.tabs.sendMessage(tab.id, { action: 'SETTINGS_CHANGED', rescan }).catch(() => {})));
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes[SETTINGS_KEY]) return;
+    const { oldValue, newValue } = changes[SETTINGS_KEY];
     settingsCache = null;
     getSettings()
-        .then(() => refreshAllBadges())
+        .then(async () => {
+            await refreshAllBadges();
+            if (!oldValue || !newValue || oldValue.showContextMenu !== newValue.showContextMenu) await setupContextMenus();
+            await notifyTabs(blurSettingsChanged(oldValue, newValue));
+        })
         .catch(error => console.warn('Settings reload failed', error));
 });
+
+// Keep settings (including the user's site lists) away from content scripts running in pages.
+if (chrome.storage.local.setAccessLevel) {
+    chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {});
+}
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
     chrome.tabs.get(tabId)
@@ -822,15 +894,16 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         if (urlIsProtected(changeInfo.url, settings)) {
             await rememberForSweep(tabId, changeInfo.url);
         } else {
-            // Left the filtered site in this tab: sweep what it visited there.
-            await sweepUrls(await takeSweep(tabId));
+            // Left the filtered site in this tab: sweep its history now. The list is kept so
+            // site data can still be cleared when the tab finally closes.
+            await sweepUrls(await peekSweep(tabId));
         }
     })().catch(error => console.warn('Sweep tracking failed', error));
 });
 
 chrome.tabs.onRemoved.addListener(tabId => {
     takeSweep(tabId)
-        .then(sweepUrls)
+        .then(urls => sweepUrls(urls, { closed: true }))
         .catch(error => console.warn('Sweep on close failed', error));
 });
 
@@ -846,13 +919,29 @@ if (chrome.contextMenus) {
     });
 }
 
+// A feature whose optional permission is missing (revoked, or switched on by an imported
+// backup) is turned off, so its switch never shows "on" while doing nothing.
+async function enforcePermissions() {
+    const settings = await getSettings();
+    const patch = {};
+    if (settings.cleanDownloads && !(await hasPermission('downloads'))) patch.cleanDownloads = false;
+    if (settings.siteDataOnClose !== 'off' && !(await hasPermission('browsingData'))) patch.siteDataOnClose = 'off';
+    return Object.keys(patch).length ? saveSettings(patch) : settings;
+}
+
 chrome.permissions.onAdded.addListener(added => {
     if ((added.permissions || []).includes('downloads')) watchDownloads();
 });
 
+chrome.permissions.onRemoved.addListener(() => {
+    enforcePermissions().catch(error => console.warn('Permission check failed', error));
+});
+
 chrome.runtime.onInstalled.addListener(() => {
-    saveSettings({}).catch(error => console.warn('Settings init failed', error));
-    setupContextMenus();
+    saveSettings({})
+        .then(() => enforcePermissions())
+        .catch(error => console.warn('Settings init failed', error));
+    setupContextMenus().catch(error => console.warn('Menu setup failed', error));
     bootBlocklist();
 });
 

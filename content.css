@@ -6,8 +6,3 @@ html.nsfw-site video:not([data-nsfw-revealed]):not([data-nsfw-skip]) {
     cursor: pointer;
     transition: filter 0.2s ease;
 }
-
-video.nsfw-blur::-webkit-media-controls,
-html.nsfw-site video::-webkit-media-controls {
-    filter: none;
-}
