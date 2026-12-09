@@ -33,3 +33,12 @@ test('isExcluded matches the hostname and its parents', () => {
     assert.equal(isExcluded('www.news.example', ['news.example']), true);
     assert.equal(isExcluded('other.example', ['news.example']), false);
 });
+
+test('siteKey groups subdomains under their registrable domain', () => {
+    const { siteKey } = require('../src/lib/domains');
+    assert.equal(siteKey('a.example.com'), 'example.com');
+    assert.equal(siteKey('b.c.example.com'), 'example.com');
+    assert.equal(siteKey('example.com'), 'example.com');
+    assert.equal(siteKey('shop.example.co.uk'), 'example.co.uk');
+    assert.equal(siteKey(''), '');
+});

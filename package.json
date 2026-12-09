@@ -1,23 +1,25 @@
 {
   "name": "nsfw-safe-history",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "Clear adult sites from browsing history on visit and blur NSFW images on-device",
   "main": "src/background.js",
   "scripts": {
     "build": "webpack --mode production && npm run build --prefix ext-ui",
     "build:core": "webpack --mode production",
+    "build:e2e": "webpack --mode production --env e2e",
     "build:ui": "npm run build --prefix ext-ui",
     "pack:crx": "node scripts/pack-crx.js",
     "dev": "webpack --mode development --watch",
     "dev:ui": "npm run dev --prefix ext-ui",
     "test": "node --test",
+    "test:e2e": "npm run build:e2e && node --test --test-concurrency=1 \"e2e/*.e2e.js\"",
     "update-blocklist": "node scripts/update-blocklist.js",
     "download-model": "node scripts/download-model.js",
     "generate-icons": "node scripts/generate-icons.js"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/yourusername/nsfw-safe-history"
+    "url": "https://github.com/artechio/NSFW-Safe-History"
   },
   "keywords": [
     "chrome-extension",
@@ -25,7 +27,7 @@
     "nsfw",
     "history"
   ],
-  "author": "Your Name",
+  "author": "artechio",
   "license": "MIT",
   "dependencies": {
     "nsfwjs": "^4.4.0"
@@ -33,6 +35,7 @@
   "devDependencies": {
     "copy-webpack-plugin": "^14.0.0",
     "crx3": "^2.0.0",
+    "playwright": "^1.63.0",
     "sharp": "^0.35.5",
     "webpack": "^5.90.3",
     "webpack-cli": "^5.1.4"

@@ -20,7 +20,7 @@
 <table>
 <tr>
 <td width="36%" valign="top">
-<img src="docs/screenshots/popup.png" alt="Popup: filter this site, blur toggle, remove matching visits, and removal stats">
+<img src="docs/screenshots/popup.png" alt="Popup: filter this site, blur toggles, remove matching visits, removal stats and panic button">
 </td>
 <td valign="top">
 
@@ -30,8 +30,9 @@
 - **Cleans up past visits** from today, this week, this month, or all time.
 - **Blurs NSFW images and videos.** A small MobileNet model runs inside the browser to classify them. Pixels never leave your machine.
 - **You decide which sites count.** Add sites to filter, or make exceptions to the list, in one click from the popup.
+- **Panic button.** One click or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> closes every filtered tab and cleans today's history.
 
-Works in Microsoft Edge, Chrome, Brave, Opera, Vivaldi and other Chromium browsers (Manifest V3).
+Works in Microsoft Edge (desktop and Android), Chrome, Brave, Opera, Vivaldi and other Chromium browsers (Manifest V3).
 
 </td>
 </tr>
@@ -52,8 +53,11 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 
 - **On sites you filter:** every image, video and media ad is blurred straight away.
 - **On other sites:** visible media is classified locally, and blurred only when the `Porn` or `Hentai` score reaches your threshold. `Sexy` alone never triggers a blur.
-  Nothing is blurred without a positive result. Videos need two flagged frames a moment apart, and media the page can't read (such as videos served from another domain without CORS) is left alone.
-- **To reveal one item:** click it.
+  Nothing is blurred without a positive result. Videos need two flagged frames a moment apart, and playing videos are checked again now and then. Media the page can't read (such as videos served from another domain without CORS) is left alone, and images smaller than 96 px on screen are skipped.
+- **To reveal one item:** click it once. The next click works as normal.
+- **Don't blur on this site:** a switch in the popup (or a list in Settings) turns blur off for one site. History filtering still applies there.
+- **Wrong blur?** The popup's "Report it" link opens a GitHub issue with only the hostname filled in.
+- **Not checked:** CSS background images, `<canvas>` drawings, and media inside closed shadow roots.
 
 | Blur off | Blur on (filtered site) |
 | --- | --- |
@@ -67,11 +71,26 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 - **Filter this site:** switching it on also removes your earlier visits to that site.
 - **Manual clean:** removes matching visits for a chosen period. Everything else stays in your history.
 - **Removal stats:** the popup shows how many visits were removed today and in total. The numbers are kept only on this device.
-- **Toolbar badge:** a small dot shows that the current tab is filtered, without naming why. `OFF` shows while the extension is paused.
+- **Toolbar badge:** a small dot shows that the current tab is filtered, without naming why. `OFF` shows while the extension is paused. You can hide the dot and the counts.
+- **Clean-up on close:** when a filtered tab closes or moves on, its visits are removed again. You can also clear that site's cache, or everything including sign-in.
+- **Panic:** closes all filtered tabs (leaving a blank tab so the window stays open) and removes today's matching visits.
+- **Right-click menu:** filter this site, turn blur off for this site, or panic. You can hide it in Settings.
+
+### Privacy options
+
+- **Disguise filtered tabs:** filtered sites show as a blank new tab ("New tab" in Edge) with a blank icon in the tab strip.
+- **Clear site data when a filtered tab closes:** cache only, or everything, once no tab on that site is left open. Uses the optional *browsing data* permission, which is asked for only when you turn this on.
+- **Clean the downloads list:** removes downloads from filtered sites from the browser's download list. Files stay on disk. Uses the optional *downloads* permission.
+
+### On mobile
+
+On Edge for Android the popup opens as a full-width sheet.
+
+<img src="docs/screenshots/popup-mobile.png" width="300" alt="Popup on Edge for Android, filling the full width of the sheet">
 
 ### Settings
 
-<img src="docs/screenshots/options.png" width="560" alt="Settings page: general switches, blur strength and threshold, site lists, keyboard shortcuts, and backup">
+<img src="docs/screenshots/options.png" width="560" alt="Settings page: general and privacy switches, blur strength and threshold, site lists, keyboard shortcuts, and backup">
 
 - **Blur strength** (5–40 px) and **detection threshold** (0.50–0.95).
 - **Additional sites to filter:** sites that aren't on the list but should be treated as if they were.
@@ -86,6 +105,9 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> | Turn media blur on or off |
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | Filter or stop filtering the current site |
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> | Remove today's matching visits |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> | Panic: close filtered tabs and clean today's history |
+
+"Turn blur on or off for this site" has no default key; you can set one.
 
 To change them, open **Settings → Keyboard shortcuts → Change shortcuts**, or go to `edge://extensions/shortcuts`.
 
@@ -93,7 +115,8 @@ To change them, open **Settings → Keyboard shortcuts → Change shortcuts**, o
 
 - **Nothing is uploaded.** Image pixels, page contents and your history are never sent anywhere.
 - **Classification is local.** It runs in an offscreen extension page using [nsfwjs](https://github.com/infinitered/nsfwjs) and TensorFlow.js. The model ships inside the extension.
-- **To classify an image, the extension reads it again** from the browser cache or from the site that served it, without cookies.
+- **Settings stay on this device.** They are not synced to your browser account, and web pages can't read them.
+- **To classify an image,** same-site images are read in the page. Others may be fetched again from the site that served them, without cookies. With Data Saver on, they aren't fetched again.
 - **One request of its own:** the weekly download of the public [Steven Black porn-only hosts list](https://github.com/StevenBlack/hosts). No user data is sent with it.
 - **No accounts, no analytics, no ads.**
 
@@ -133,6 +156,7 @@ Load the `dist/` folder as an unpacked extension.
 
 | Script | What it does |
 | --- | --- |
+| `npm run test:e2e` | Make a test build (`dist-e2e/`) and load it in headless Chromium and check blur, reveal, captcha, disguise, history and panic on test pages (needs Playwright's Chromium: `npx playwright install chromium`) |
 | `npm run dev` / `npm run dev:ui` | Watch builds for the core scripts and the popup/options UI |
 | `npm run update-blocklist` | Refresh `assets/blocklist.txt` from the Steven Black list |
 | `npm run download-model` | Refresh the bundled MobileNet weights in `assets/model/` |
@@ -141,10 +165,11 @@ Load the `dist/` folder as an unpacked extension.
 **Project layout:**
 
 ```
-src/background.js     service worker: history, blocklist, badge, shortcuts, messaging
+src/background.js     service worker: history, blocklist, badge, shortcuts, menus, panic, messaging
 src/contentScript.js  finds media on the page and applies blur
 src/offscreen.js      runs the nsfwjs model
 src/lib/              pure helpers (domains, settings, stats, backup, LRU); unit-tested in test/
+e2e/                  Playwright end-to-end tests (against the dist-e2e/ test build)
 ext-ui/               popup and settings pages (Vite, React, Tailwind, shadcn/ui)
 ```
 

@@ -1,0 +1,290 @@
+// End-to-end checks against the test build of the extension (`npm run test:e2e` builds it).
+// Pages are served from memory for made-up hosts, so no real site is contacted.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { chromium } = require('playwright');
+const sharp = require('sharp');
+
+const DIST = path.resolve(__dirname, '..', 'dist-e2e');
+const RELEASE = path.resolve(__dirname, '..', 'dist');
+const FILTERED = 'filtered.example.com';
+const PLAIN = 'plain.example.com';
+
+let context;
+let worker;
+let extensionId;
+let userDataDir;
+const assets = {};
+
+function page(body, title = 'Fixture') {
+    return `<!doctype html><html><head><title>${title}</title><link rel="icon" href="/favicon.png"></head><body>${body}</body></html>`;
+}
+
+const PAGES = {
+    '/gallery.html': page(`
+        <a id="link" href="#opened"><img id="big" src="/img/big.png" width="300" height="300"></a>
+        <img id="tiny" src="/img/tiny.png" width="24" height="24">
+        <iframe id="captcha" src="https://www.google.com/recaptcha/api2/anchor" width="320" height="320"></iframe>
+        <div id="host"></div>
+        <div style="position:relative;width:300px;height:300px">
+            <img id="behind" src="/img/big.png?behind" width="300" height="300">
+            <button id="enter" style="position:absolute;left:100px;top:130px">Enter</button>
+        </div>
+        <script>
+            window.clicks = 0;
+            window.entered = 0;
+            document.getElementById('enter').addEventListener('click', () => { window.entered += 1; });
+            document.getElementById('link').addEventListener('click', () => { window.clicks += 1; });
+            // Attached a moment after the host is inserted, as many web components do.
+            setTimeout(() => {
+                const shadow = document.getElementById('host').attachShadow({ mode: 'open' });
+                shadow.innerHTML = '<img id="shadowed" src="/img/big.png?shadow" width="200" height="200">';
+            }, 150);
+        </script>`, 'Secret gallery'),
+    // Cross-origin images, so the URL (with its test marker) is what gets classified.
+    '/flagged.html': page(`
+        <img id="flagA" src="https://cdn.example.com/img/e2e-nsfw-a.png" width="300" height="300">
+        <img id="flagB" src="https://cdn.example.com/img/e2e-nsfw-b.png" width="300" height="300">
+        <img id="clean" src="https://cdn.example.com/img/clean.png" width="300" height="300">`),
+    '/plain.html': page(`
+        <img id="photo" src="/img/big.png" width="300" height="300">
+        <img id="icon" src="/img/tiny.png" width="24" height="24">`)
+};
+
+async function makeAssets() {
+    const gradient = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300">
+        <defs><linearGradient id="g"><stop offset="0" stop-color="#0ea5e9"/><stop offset="1" stop-color="#22c55e"/></linearGradient></defs>
+        <rect width="300" height="300" fill="url(#g)"/><circle cx="150" cy="150" r="60" fill="#f59e0b"/></svg>`);
+    assets['/img/big.png'] = await sharp(gradient).png().toBuffer();
+    assets['/img/tiny.png'] = await sharp(gradient).resize(24, 24).png().toBuffer();
+    assets['/favicon.png'] = assets['/img/tiny.png'];
+}
+
+async function serve(route) {
+    const url = new URL(route.request().url());
+    if (url.hostname === 'www.google.com') {
+        return route.fulfill({ contentType: 'text/html', body: page('<img id="challenge" src="https://www.google.com/recaptcha/img.png" width="300" height="300">') });
+    }
+    if (url.pathname === '/img/tiny.png') {
+        // Arrives after the first scan, as icons often do on real pages.
+        await new Promise(resolve => setTimeout(resolve, 400));
+    }
+    if (url.pathname.endsWith('.png')) {
+        return route.fulfill({ contentType: 'image/png', body: assets[url.pathname] || assets['/img/big.png'] });
+    }
+    const body = PAGES[url.pathname];
+    if (!body) return route.fulfill({ status: 404, body: 'not found' });
+    return route.fulfill({ contentType: 'text/html', body });
+}
+
+async function launch() {
+    userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nsh-e2e-'));
+    const options = {
+        channel: 'chromium',
+        headless: true,
+        args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`]
+    };
+    if (process.env.PW_CHROMIUM_PATH) options.executablePath = process.env.PW_CHROMIUM_PATH;
+    context = await chromium.launchPersistentContext(userDataDir, options);
+    await context.route(/^https?:\/\/([a-z]+\.example\.com|www\.google\.com)\//, serve);
+    worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
+    extensionId = new URL(worker.url()).host;
+}
+
+// Runs a message from an extension page, the way the popup does.
+async function extensionPage() {
+    const ext = await context.newPage();
+    await ext.goto(`chrome-extension://${extensionId}/options.html`);
+    return ext;
+}
+
+function send(ext, message) {
+    return ext.evaluate(msg => new Promise(resolve => chrome.runtime.sendMessage(msg, resolve)), message);
+}
+
+async function filterValue(target, selector) {
+    return target.locator(selector).evaluate(element => getComputedStyle(element).filter);
+}
+
+before(async () => {
+    assert.ok(fs.existsSync(path.join(DIST, 'manifest.json')), 'Run npm run build && npm run build:e2e first');
+    await makeAssets();
+    await launch();
+});
+
+after(async () => {
+    if (context) await context.close();
+    if (userDataDir) fs.rmSync(userDataDir, { recursive: true, force: true });
+});
+
+test('settings live in local storage, not the synced account', async () => {
+    const ext = await extensionPage();
+    const settings = await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: [FILTERED], blurEnabled: true } });
+    assert.deepEqual(settings.customDomains, [FILTERED]);
+    const stored = await ext.evaluate(async () => ({
+        local: await chrome.storage.local.get('settings'),
+        sync: await chrome.storage.sync.get(null)
+    }));
+    assert.deepEqual(stored.local.settings.customDomains, [FILTERED]);
+    assert.deepEqual(stored.sync, {});
+    await ext.close();
+});
+
+test('the release build has no test hook', () => {
+    const offscreen = fs.readFileSync(path.join(RELEASE, 'offscreen.js'), 'utf8');
+    assert.ok(!offscreen.includes('e2e-nsfw'));
+});
+
+// Runs before any other model check, so it also covers the cold start: two images arrive at
+// once while the offscreen document doesn't exist yet.
+test('the model blurs flagged images on an ordinary site, from a cold start', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${PLAIN}/flagged.html`);
+    await tab.waitForFunction(() =>
+        document.getElementById('flagA').classList.contains('nsfw-blur')
+        && document.getElementById('flagB').classList.contains('nsfw-blur'), null, { timeout: 30000 });
+    await tab.waitForTimeout(1500);
+    assert.equal(await tab.locator('#clean').evaluate(el => el.classList.contains('nsfw-blur')), false);
+    assert.equal(await tab.evaluate(() => document.documentElement.classList.contains('nsfw-site')), false);
+
+    // One click reveals; the tooltip the image had before is restored.
+    await tab.click('#flagA');
+    assert.equal(await filterValue(tab, '#flagA'), 'none');
+    await tab.close();
+});
+
+test('a button over blurred media still works and reveals nothing', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html`);
+    await tab.waitForFunction(() => document.documentElement.classList.contains('nsfw-site'));
+    await tab.click('#enter');
+    assert.equal(await tab.evaluate(() => window.entered), 1);
+    assert.match(await filterValue(tab, '#behind'), /blur/);
+    await tab.close();
+});
+
+test('a filtered site is blurred, revealed with one click, then clicks go through', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html`);
+    await tab.waitForFunction(() => document.documentElement.classList.contains('nsfw-site'));
+    assert.match(await filterValue(tab, '#big'), /blur/);
+
+    await tab.click('#big');
+    assert.equal(await filterValue(tab, '#big'), 'none');
+    assert.equal(await tab.evaluate(() => window.clicks), 0, 'the reveal click is not passed to the page');
+
+    await tab.click('#big');
+    assert.equal(await tab.evaluate(() => window.clicks), 1, 'the next click reaches the page');
+    await tab.close();
+});
+
+test('icons and captcha frames are left alone on a filtered site', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html`);
+    await tab.waitForFunction(() => document.getElementById('tiny').dataset.nsfwSkip === '1');
+    assert.equal(await filterValue(tab, '#tiny'), 'none');
+    assert.equal(await filterValue(tab, '#captcha'), 'none');
+    const captcha = tab.frames().find(frame => frame.url().includes('/recaptcha/'));
+    assert.ok(captcha, 'captcha frame loaded');
+    await captcha.waitForSelector('#challenge');
+    await tab.waitForTimeout(500);
+    assert.equal(await filterValue(captcha, '#challenge'), 'none');
+    await tab.close();
+});
+
+test('media inside open shadow roots is blurred too', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html`);
+    await tab.waitForFunction(() => {
+        const img = document.getElementById('host').shadowRoot.getElementById('shadowed');
+        return img && img.classList.contains('nsfw-blur');
+    });
+    await tab.close();
+});
+
+test('turning blur off also unblurs media inside shadow roots', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html`);
+    const shadowBlurred = () => tab.evaluate(() => {
+        const img = document.getElementById('host').shadowRoot?.getElementById('shadowed');
+        return Boolean(img && img.classList.contains('nsfw-blur'));
+    });
+    await tab.waitForFunction(() => document.getElementById('host').shadowRoot?.getElementById('shadowed')?.classList.contains('nsfw-blur'));
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurEnabled: false } });
+    await tab.waitForFunction(() => !document.getElementById('host').shadowRoot.getElementById('shadowed').classList.contains('nsfw-blur'));
+    assert.equal(await shadowBlurred(), false);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurEnabled: true } });
+    await tab.waitForFunction(() => document.getElementById('host').shadowRoot.getElementById('shadowed').classList.contains('nsfw-blur'));
+    await ext.close();
+    await tab.close();
+});
+
+test('tabs are disguised when the option is on', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { disguiseTabs: true } });
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html`);
+    await tab.waitForFunction(() => document.title === 'New Tab');
+    await tab.evaluate(() => { document.title = 'Secret gallery again'; });
+    await tab.waitForFunction(() => document.title === 'New Tab');
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { disguiseTabs: false } });
+    await tab.waitForFunction(() => document.title !== 'New Tab');
+    await tab.close();
+    await ext.close();
+});
+
+test('ordinary images on other sites are not blurred', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${PLAIN}/plain.html`);
+    await tab.waitForTimeout(4000);
+    assert.equal(await filterValue(tab, '#photo'), 'none');
+    assert.equal(await filterValue(tab, '#icon'), 'none');
+    assert.equal(await tab.evaluate(() => document.documentElement.classList.contains('nsfw-site')), false);
+    await tab.close();
+});
+
+test('"Don\'t blur on this site" turns blur off for that site only', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'SET_SITE_BLUR', hostname: FILTERED, enabled: false });
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html`);
+    await tab.waitForTimeout(800);
+    assert.equal(await filterValue(tab, '#big'), 'none');
+    await send(ext, { action: 'SET_SITE_BLUR', hostname: FILTERED, enabled: true });
+    await tab.waitForFunction(() => document.documentElement.classList.contains('nsfw-site'));
+    await tab.close();
+    await ext.close();
+});
+
+test('visits to filtered sites are removed from history', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html?visit`);
+    await tab.goto(`https://${PLAIN}/plain.html?visit`);
+    await tab.waitForTimeout(1500);
+    const ext = await extensionPage();
+    const items = await ext.evaluate(() => chrome.history.search({ text: '', startTime: 0, maxResults: 100 }));
+    const urls = items.map(item => item.url);
+    assert.ok(urls.some(url => url.includes(PLAIN)), 'plain visit kept');
+    assert.ok(!urls.some(url => url.includes(FILTERED)), 'filtered visit removed');
+    await tab.close();
+    await ext.close();
+});
+
+test('panic closes filtered tabs and keeps the others', async () => {
+    const filtered = await context.newPage();
+    await filtered.goto(`https://${FILTERED}/gallery.html`);
+    const plain = await context.newPage();
+    await plain.goto(`https://${PLAIN}/plain.html`);
+    const ext = await extensionPage();
+    const result = await send(ext, { action: 'PANIC' });
+    assert.equal(result.ok, true);
+    assert.ok(result.closed >= 1);
+    assert.equal(filtered.isClosed(), true);
+    assert.equal(plain.isClosed(), false);
+    await plain.close();
+    await ext.close();
+});
