@@ -15,6 +15,10 @@ export type ExtensionSettings = {
   siteDataOnClose: "off" | "cache" | "all"
   cleanDownloads: boolean
   showContextMenu: boolean
+  blurUntilChecked: boolean
+  disguiseTitle: string
+  disguiseIcon: "blank" | "document" | "search"
+  pausedUntil: number
 }
 
 export const SETTINGS_KEY = "settings"
@@ -105,10 +109,19 @@ export function getReportUrl(hostname: string) {
 
 export type Capabilities = {
   aiBlur: boolean
+  incognitoAllowed: boolean | null
   shortcuts: boolean
   contextMenus: boolean
   permissions: { downloads: boolean; browsingData: boolean }
   error?: string
+}
+
+export function snooze(minutes = 15) {
+  return sendMessage<ExtensionSettings & { error?: string }>({ action: "SNOOZE", minutes })
+}
+
+export function resume() {
+  return sendMessage<ExtensionSettings & { error?: string }>({ action: "RESUME" })
 }
 
 export function getCapabilities() {

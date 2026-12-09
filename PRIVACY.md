@@ -5,7 +5,7 @@ NSFW Safe History cleans adult sites from browsing history and blurs NSFW images
 ## Data accessed on your device
 
 - **Browsing history.** Visited URLs are read only to find and delete entries whose site matches the on-device adult-domain list or a site you added.
-- **Website content.** Images on the page, and sometimes a video poster or frame, are read only to decide whether to blur them.
+- **Website content.** Images on the page, and sometimes a video poster or frame, are read only to decide whether to blur them. While blur and tab disguise are both off, the extension runs no code in web pages at all.
 - **Settings.** Your choices (switches, blur strength, threshold, and your site lists) are stored only in local extension storage on this device. They are not synced to your browser account, and web pages cannot read them. Versions before 2.2 used synced storage; 2.2 copies the settings to this device and never writes to the synced copy again (it is left in place so other devices still on 2.1 keep working).
 - **Open tabs.** While a filtered site is open, the addresses visited in that tab are kept in temporary session storage so they can be removed again when the tab closes. This list is cleared when the browser closes.
 - **Downloads list (optional).** If you turn on “Clean the downloads list”, the browser asks for the downloads permission. The extension then reads the download list only to remove entries from filtered sites. Files are never opened, moved or deleted.

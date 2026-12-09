@@ -1,7 +1,11 @@
-img.nsfw-blur,
-video.nsfw-blur,
-html.nsfw-site img:not([data-nsfw-revealed]):not([data-nsfw-skip]),
-html.nsfw-site video:not([data-nsfw-revealed]):not([data-nsfw-skip]) {
+/* Media flagged by the model, and everything on filtered sites. */
+img.nsfw-blur:not([data-nsfw-peek]),
+video.nsfw-blur:not([data-nsfw-peek]),
+html.nsfw-site img:not([data-nsfw-revealed]):not([data-nsfw-skip]):not([data-nsfw-peek]),
+html.nsfw-site video:not([data-nsfw-revealed]):not([data-nsfw-skip]):not([data-nsfw-peek]),
+/* "Blur until checked": media on other sites stays blurred until the model says it's fine. */
+html.nsfw-strict img:not([data-nsfw-checked]):not([data-nsfw-revealed]):not([data-nsfw-skip]):not([data-nsfw-peek]),
+html.nsfw-strict video:not([data-nsfw-checked]):not([data-nsfw-revealed]):not([data-nsfw-skip]):not([data-nsfw-peek]) {
     filter: blur(var(--blur-intensity, 20px)) !important;
     cursor: pointer;
     transition: filter 0.2s ease;

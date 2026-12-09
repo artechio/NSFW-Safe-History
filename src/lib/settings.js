@@ -3,6 +3,8 @@ const { normalizeDomain } = require('./domains');
 const SETTINGS_KEY = 'settings';
 
 const SITE_DATA_MODES = ['off', 'cache', 'all'];
+const DISGUISE_ICONS = ['blank', 'document', 'search'];
+const SNOOZE_MS = 15 * 60 * 1000;
 
 const DEFAULT_SETTINGS = {
     enabled: true,
@@ -19,6 +21,10 @@ const DEFAULT_SETTINGS = {
     siteDataOnClose: 'off',
     cleanDownloads: false,
     showContextMenu: true,
+    blurUntilChecked: false,
+    disguiseTitle: '',
+    disguiseIcon: 'blank',
+    pausedUntil: 0,
     lastBlocklistUpdate: 0,
     lastCleanRange: 'week'
 };
@@ -34,7 +40,7 @@ const CLEAN_RANGES = {
 const ALL_TIME_LOOKBACK_MS = 400 * 24 * 60 * 60 * 1000;
 
 // Changes to these keys alter what content scripts blur, so only they trigger a rescan.
-const BLUR_KEYS = ['enabled', 'blurEnabled', 'nsfwThreshold', 'customDomains', 'excludedSites', 'blurDisabledSites', 'disguiseTabs'];
+const BLUR_KEYS = ['enabled', 'blurEnabled', 'nsfwThreshold', 'customDomains', 'excludedSites', 'blurDisabledSites', 'disguiseTabs', 'blurUntilChecked', 'disguiseTitle', 'disguiseIcon'];
 
 function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -79,6 +85,10 @@ function normalizeSettings(raw) {
         siteDataOnClose: SITE_DATA_MODES.includes(source.siteDataOnClose) ? source.siteDataOnClose : DEFAULT_SETTINGS.siteDataOnClose,
         cleanDownloads: source.cleanDownloads === true,
         showContextMenu: source.showContextMenu !== false,
+        blurUntilChecked: source.blurUntilChecked === true,
+        disguiseTitle: String(source.disguiseTitle || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60),
+        disguiseIcon: DISGUISE_ICONS.includes(source.disguiseIcon) ? source.disguiseIcon : DEFAULT_SETTINGS.disguiseIcon,
+        pausedUntil: Math.max(0, Number(source.pausedUntil) || 0),
         lastBlocklistUpdate: Number(source.lastBlocklistUpdate) || 0,
         lastCleanRange: normalizeCleanRange(source.lastCleanRange)
     };
@@ -100,6 +110,11 @@ function historyScanStart(range, now = Date.now()) {
     return Math.max(historyStartTime(range), now - ALL_TIME_LOOKBACK_MS);
 }
 
+// Pages only need the content script for blur or tab disguise; otherwise it isn't loaded at all.
+function needsContentScript(settings) {
+    return Boolean(settings && settings.enabled && (settings.blurEnabled || settings.disguiseTabs));
+}
+
 function blurSettingsChanged(previous, next) {
     if (!previous || !next) return true;
     return BLUR_KEYS.some(key => JSON.stringify(previous[key]) !== JSON.stringify(next[key]));
@@ -108,6 +123,8 @@ function blurSettingsChanged(previous, next) {
 module.exports = {
     SETTINGS_KEY,
     SITE_DATA_MODES,
+    DISGUISE_ICONS,
+    SNOOZE_MS,
     DEFAULT_SETTINGS,
     CLEAN_RANGES,
     ALL_TIME_LOOKBACK_MS,
@@ -115,5 +132,6 @@ module.exports = {
     normalizeCleanRange,
     historyStartTime,
     historyScanStart,
-    blurSettingsChanged
+    blurSettingsChanged,
+    needsContentScript
 };
