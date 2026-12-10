@@ -38,6 +38,8 @@ const ARABIC_SCRIPT = /\p{Script=Arabic}/u;
 const CYRILLIC_SCRIPT = /\p{Script=Cyrillic}/u;
 const HEBREW_SCRIPT = /\p{Script=Hebrew}/u;
 const HANGUL_SCRIPT = /\p{Script=Hangul}/u;
+// Indic scripts write vowels as combining marks after the consonant (सेक्स → सेक्सी).
+const INDIC_SCRIPT = /[\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}]/u;
 // Arabic "و ف ب ک ل" and "ال" before a word (after normalizeText, so ك is ک).
 // A lone ک isn't one: "کسکس" (couscous) must not match "سکس".
 const ARABIC_PREFIX = '(?:[وفبکل]?ال|لل|[وفبل])?';
@@ -118,9 +120,12 @@ function keywordPattern(keyword) {
     const word = open ? keyword.replace(/\*+$/, '') : keyword;
     if (!word) return null;
     const text = escapeRegExp(word);
-    // Korean is written with spaces but joins words freely (무료야동, 야동사이트), so it's found
-    // anywhere too.
-    if (NO_SPACE_SCRIPT.test(word) || HANGUL_SCRIPT.test(word)) return text;
+    if (NO_SPACE_SCRIPT.test(word)) return text;
+    // Korean joins words freely (무료야동, 야동사이트, 야동을): found at the start or the end of a
+    // word, but not in the middle of an unrelated one (분야동향).
+    if (HANGUL_SCRIPT.test(word)) return open ? `${WORD_EDGE}${text}` : `(?:${WORD_EDGE}${text}|${text}${WORD_END})`;
+    // A vowel sign or two may follow (सेक्सी), but not another letter (काम ≠ कामुक).
+    if (INDIC_SCRIPT.test(word)) return `${WORD_EDGE}${text}${open ? '' : `\\p{M}{0,2}${WORD_END}`}`;
     if (ARABIC_SCRIPT.test(word)) return `${WORD_EDGE}${ARABIC_PREFIX}${text}${open ? '' : `${ARABIC_SUFFIX}${WORD_END}`}`;
     if (HEBREW_SCRIPT.test(word)) return `${WORD_EDGE}[והבלמשכ]{0,2}${text}${open ? '' : `\\p{L}{0,3}${WORD_END}`}`;
     if (CYRILLIC_SCRIPT.test(word)) return `${WORD_EDGE}${text}${open ? '' : `\\p{L}{0,3}${WORD_END}`}`;

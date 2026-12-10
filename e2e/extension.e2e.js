@@ -1043,3 +1043,46 @@ test('upgrading from 2.5.0 with a large extra list: the real list is accepted, a
     assert.equal(explained.filtered, false, 'the removed source left no domains behind');
     await ext.close();
 });
+
+// ---- 2.5.4 ----
+
+test('with the main list never downloaded, removing a source keeps adult domains it shared with the main list', async () => {
+    const down = route => route.fulfill({ status: 503, body: 'down' });
+    await context.route(GITHUB, down);
+    await context.route(MIRROR, down);
+    const ext = await extensionPage();
+    try {
+        const shared = await ext.evaluate(async () => {
+            const bundled = (await (await fetch(chrome.runtime.getURL('assets/blocklist.txt'))).text())
+                .split('\n').map(row => row.trim()).filter(row => row && !row.startsWith('#'));
+            const sharedDomain = bundled[100];
+            const db = await new Promise((resolve, reject) => {
+                const request = indexedDB.open('nsfw-safe-history', 1);
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+            await new Promise(resolve => {
+                const tx = db.transaction('blocklist', 'readwrite');
+                const store = tx.objectStore('blocklist');
+                store.put([...bundled, 'sourceonly.example.biz'], 'domains');
+                store.put([sharedDomain, 'sourceonly.example.biz'], 'source:https://gone.example.com/list.txt');
+                store.delete('main');
+                tx.oncomplete = resolve;
+            });
+            db.close();
+            return sharedDomain;
+        });
+        await worker.evaluate(() => chrome.storage.local.remove('blocklistMainCount'));
+        await send(ext, { action: 'UPDATE_SETTINGS', settings: { extraBlocklists: [] } });
+        const result = await send(ext, { action: 'UPDATE_BLOCKLIST' });
+        assert.match(result.status.main.error, /503/);
+        assert.equal((await send(ext, { action: 'EXPLAIN_SITE', hostname: shared })).filtered, true, `${shared} is still filtered`);
+        assert.equal((await send(ext, { action: 'EXPLAIN_SITE', hostname: 'sourceonly.example.biz' })).filtered, false);
+    } finally {
+        await context.unroute(GITHUB, down);
+        await context.unroute(MIRROR, down);
+    }
+    const fresh = await send(ext, { action: 'UPDATE_BLOCKLIST' });
+    assert.ok(!fresh.status.main.error);
+    await ext.close();
+});

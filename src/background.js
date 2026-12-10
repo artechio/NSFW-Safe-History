@@ -346,6 +346,8 @@ async function lastGoodMain() {
 
 // 2.5.0's combined list without the domains that came from extra sources, so a source you
 // remove later doesn't stay in the list for good.
+// Domains that are also in the copy that came with the extension always stay: they're on the
+// main list even if an extra list had them too.
 async function combinedWithoutSources() {
     const combined = await readDomains().catch(() => []);
     if (!combined.length) return [];
@@ -355,7 +357,11 @@ async function combinedWithoutSources() {
         if (typeof key !== 'string' || !key.startsWith(SOURCE_PREFIX)) continue;
         for (const domain of await readDomains(key).catch(() => [])) fromSources.add(domain);
     }
-    return fromSources.size ? combined.filter(domain => !fromSources.has(domain)) : combined;
+    if (!fromSources.size) return combined;
+    const bundled = new Set(await loadBundledBlocklist());
+    const kept = new Set(combined.filter(domain => !fromSources.has(domain) || bundled.has(domain)));
+    for (const domain of bundled) kept.add(domain);
+    return [...kept];
 }
 
 // What a fresh main list is compared with: the last one downloaded, or before the first
@@ -862,14 +868,17 @@ function saveRecent() {
     return recentWrite;
 }
 
+const MAX_RECENT_PAGES = 20;
+const MAX_RECENT_URL = 2048;
+
 async function notePage(tabId, url) {
-    if (!isWebUrl(url)) return;
+    if (!isWebUrl(url) || url.length > MAX_RECENT_URL) return;
     await recentLoad;
     const site = siteKey(hostnameOf(url));
     const entry = recentPages.get(tabId);
     if (!entry || entry.site !== site) recentPages.set(tabId, { site, urls: [url] });
     else if (entry.urls.includes(url)) return;
-    else entry.urls = [...entry.urls, url].slice(-MAX_FLAGGED_URLS);
+    else entry.urls = [...entry.urls, url].slice(-MAX_RECENT_PAGES);
     await saveRecent();
 }
 
@@ -1650,7 +1659,8 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         // Settings are loaded first: this event may be what woke the service worker.
         await getSettings();
         const host = hostnameOf(url);
-        if (isWebUrl(url) && isAlwaysBlurred(host)) await flagTab(tabId, host, url);
+        // The tab may have closed meanwhile; don't leave a flag for it behind.
+        if (isWebUrl(url) && isAlwaysBlurred(host) && await chrome.tabs.get(tabId).catch(() => null)) await flagTab(tabId, host, url);
     })().catch(() => {});
     (async () => {
         await bootBlocklist();
@@ -1715,19 +1725,8 @@ chrome.runtime.onStartup.addListener(() => {
     bootBlocklist();
 });
 
-// 2.5.2 made Persian, Arabic, Russian and Hebrew keywords match only with the usual endings.
-// Words saved in 2.5.1 or 2.5.2 get a * so they keep matching what they matched before.
-async function migrateKeywords(previousVersion) {
-    if (!['2.5.1', '2.5.2'].includes(previousVersion)) return;
-    const settings = await getSettings();
-    const affix = /[\p{Script=Arabic}\p{Script=Cyrillic}\p{Script=Hebrew}]/u;
-    const next = settings.searchKeywords.map(word => (affix.test(word) && !word.endsWith('*') ? `${word}*` : word));
-    if (next.some((word, index) => word !== settings.searchKeywords[index])) await saveSettings({ searchKeywords: next });
-}
-
-chrome.runtime.onInstalled.addListener(details => {
+chrome.runtime.onInstalled.addListener(() => {
     saveSettings({})
-        .then(() => details && details.reason === 'update' ? migrateKeywords(details.previousVersion) : null)
         .then(() => enforcePermissions())
         .catch(error => console.warn('Settings init failed', error));
     setupContextMenus().catch(error => console.warn('Menu setup failed', error));

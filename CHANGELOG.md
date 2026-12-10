@@ -2,6 +2,18 @@
 
 All notable changes to NSFW Safe History are documented here.
 
+## [2.5.4] — 2026-12-10
+
+### Fixed
+- **Adult domains could drop out of the list** when you removed an extra source while the main list had never downloaded (GitHub and jsDelivr both blocked). Domains on the copy that came with the extension now always stay
+- Hindi and other Indic keywords match with a vowel sign after them again (“सेक्स” finds “सेक्सी”), without matching inside longer words
+- Korean keywords match at the start or end of a word (“야동을”, “무료야동”), no longer inside unrelated words (“분야동향”)
+- A tab closed right after opening an *All media* page no longer leaves a flag behind, and the per-tab page memory is smaller (20 pages, long addresses skipped)
+- A hand blur (“Blur this”) is dropped when the image changes or the on-device check decides
+
+### Changed
+- The 2.5.3 step that added `*` to Persian, Arabic, Russian and Hebrew keywords saved in 2.5.1 or 2.5.2 was removed: those versions never reached the store
+
 ## [2.5.3] — 2026-12-10
 
 ### Fixed
