@@ -62,3 +62,11 @@ test('acceptBlocklist ignores a list that shrank by more than half', () => {
     assert.equal(acceptBlocklist(big.slice(0, 10), 500, false), true, 'tiny previous list');
     assert.equal(acceptBlocklist([], 0, true), false);
 });
+
+test('matchingEntry names the list entry that covers a host', () => {
+    const { matchingEntry } = require('../src/lib/domains');
+    const set = new Set(['adult.example', 'sub.other.example']);
+    assert.equal(matchingEntry('www.adult.example', set), 'adult.example');
+    assert.equal(matchingEntry('sub.other.example', set), 'sub.other.example');
+    assert.equal(matchingEntry('other.example', set), '');
+});

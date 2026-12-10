@@ -26,6 +26,7 @@ import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   clearHistory,
+  explainSite,
   getActivePage,
   getLockState,
   getSiteStatus,
@@ -41,10 +42,40 @@ import {
   setSiteFilter,
   updateSettings,
   type BlurMode,
+  type SiteExplanation,
   type CleanRange,
   type SiteStatus,
   type Stats,
 } from "@/lib/extension"
+
+// Plain-language lines for "Why?", one per rule that applies.
+function explanationLines(why: SiteExplanation): string[] {
+  const lines: string[] = []
+  if (why.exceptionEntry)
+    lines.push(`In your exceptions (${why.exceptionEntry}), so it isn’t filtered.`)
+  else if (why.customEntry) lines.push(`You added ${why.customEntry} to the sites to filter.`)
+  else if (why.listEntry) lines.push(`On the adult-site list as ${why.listEntry}.`)
+  else lines.push("Not on any list, so visits stay in your history.")
+  if (why.filtered)
+    lines.push(
+      why.history
+        ? "Visits are removed from history as you browse."
+        : "Automatic removal is off; use Remove matching visits.",
+    )
+  const blur: Record<string, string> = {
+    extension: "The extension is off, so nothing is blurred.",
+    switch: "Blur is switched off.",
+    never: `Blur is off for this site (${why.neverEntry}).`,
+    filtered: "Every image and video is blurred because the site is filtered.",
+    allMedia: `Every image and video is blurred: “All media” is set for ${why.allEntry}.`,
+    model: "Images and videos are checked on your device; only flagged ones are blurred.",
+    untilChecked:
+      "Images and videos stay blurred until checked on your device; flagged ones stay blurred.",
+    noModel: "This browser can’t run the on-device model, so nothing is blurred here.",
+  }
+  if (why.blurReason && blur[why.blurReason]) lines.push(blur[why.blurReason])
+  return lines
+}
 
 function formatCount(value: number) {
   return new Intl.NumberFormat().format(value)
@@ -63,6 +94,7 @@ export function PopupApp() {
   const [showStats, setShowStats] = useState(true)
   const [siteBlur, setSiteBlurState] = useState<BlurMode>("auto")
   const [locked, setLocked] = useState(false)
+  const [why, setWhy] = useState<SiteExplanation | null>(null)
   const [aiBlur, setAiBlur] = useState(true)
   const [confirmAll, setConfirmAll] = useState(false)
   const [panicking, setPanicking] = useState(false)
@@ -125,6 +157,7 @@ export function PopupApp() {
           setBlurEnabled(Boolean(status.blurEnabled))
           setShowStats(status.showStats !== false)
           if (host) applyStatus(status)
+          setWhy(null)
         })
         .catch(() => {})
     })
@@ -195,6 +228,20 @@ export function PopupApp() {
       setPausedUntil(Number(next.pausedUntil) || 0)
     } catch {
       toast.error("Could not change the pause")
+    }
+  }
+
+  async function onWhy() {
+    if (why) {
+      setWhy(null)
+      return
+    }
+    try {
+      const response = await explainSite(host)
+      if (response.error) throw new Error(response.error)
+      setWhy(response)
+    } catch {
+      toast.error("Could not explain this site")
     }
   }
 
@@ -356,7 +403,19 @@ export function PopupApp() {
         <Card size="sm" className="gap-0 py-2.5">
           <CardHeader className="gap-0.5">
             <CardTitle>Filter this site</CardTitle>
-            <CardDescription>{filterDescription}</CardDescription>
+            <CardDescription>
+              {filterDescription}{" "}
+              {pageSupported ? (
+                <button
+                  type="button"
+                  onClick={onWhy}
+                  aria-expanded={Boolean(why)}
+                  className="text-foreground underline-offset-2 hover:underline"
+                >
+                  {why ? "Hide" : "Why?"}
+                </button>
+              ) : null}
+            </CardDescription>
             <CardAction>
               <Switch
                 checked={pageSupported ? filterSite : false}
@@ -365,6 +424,15 @@ export function PopupApp() {
               />
             </CardAction>
           </CardHeader>
+          {why ? (
+            <CardContent className="pt-2">
+              <ul className="text-muted-foreground flex list-disc flex-col gap-1 pl-4 text-[11px] leading-snug">
+                {explanationLines(why).map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </CardContent>
+          ) : null}
         </Card>
 
         <Card size="sm" className="gap-0 py-2.5">

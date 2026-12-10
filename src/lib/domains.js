@@ -68,6 +68,17 @@ function normalizeDomain(value) {
     return domain;
 }
 
+// The list entry that covers this host (the host itself or a parent domain), or ''.
+function matchingEntry(hostname, domainSet) {
+    let host = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
+    if (!host || host.includes(':')) return '';
+    while (host.includes('.')) {
+        if (domainSet.has(host)) return host;
+        host = host.slice(host.indexOf('.') + 1);
+    }
+    return '';
+}
+
 function hostMatches(hostname, domainSet) {
     let host = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
     if (!host || host.includes(':')) return false;
@@ -114,5 +125,6 @@ module.exports = {
     acceptBlocklist,
     normalizeDomain,
     hostMatches,
+    matchingEntry,
     isExcluded
 };

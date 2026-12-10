@@ -23,6 +23,8 @@ export type ExtensionSettings = {
   panicSafeUrl: string
   panicCloseFlagged: boolean
   panicMute: boolean
+  panicShowSafe: boolean
+  lockMinutes: number
   cleanSearches: boolean
   searchKeywords: string[]
   extraBlocklists: string[]
@@ -99,14 +101,54 @@ export function setSiteBlurMode(hostname: string, mode: BlurMode) {
   })
 }
 
-export type LockState = { enabled: boolean; locked: boolean; until: number; error?: string }
+export type LockState = {
+  enabled: boolean
+  locked: boolean
+  until: number
+  recovery?: boolean
+  recovered?: boolean
+  recoveryCode?: string
+  error?: string
+}
 
 export function getLockState() {
   return sendMessage<LockState>({ action: "GET_LOCK_STATE" })
 }
 
-export function unlock(passcode: string) {
-  return sendMessage<LockState>({ action: "UNLOCK", passcode })
+export function unlock(passcode: string, recovery = false) {
+  return sendMessage<LockState>({ action: "UNLOCK", passcode, recovery })
+}
+
+export type SiteExplanation = {
+  host: string
+  filtered?: boolean
+  listEntry?: string
+  customEntry?: string
+  exceptionEntry?: string
+  neverEntry?: string
+  allEntry?: string
+  history?: boolean
+  blur?: "off" | "all" | "detected"
+  blurReason?: string
+  error?: string
+}
+
+export function explainSite(hostname: string) {
+  return sendMessage<SiteExplanation>({ action: "EXPLAIN_SITE", hostname })
+}
+
+export function previewSearchCleanup(keywords: string[]) {
+  return sendMessage<{ count: number; queries: string[]; days: number; error?: string }>({
+    action: "PREVIEW_SEARCH_CLEANUP",
+    keywords,
+  })
+}
+
+export function testBlocklistUrl(url: string) {
+  return sendMessage<{ ok: boolean; count?: number; sample?: string[]; error?: string }>({
+    action: "TEST_BLOCKLIST_URL",
+    url,
+  })
 }
 
 export function lockNow() {

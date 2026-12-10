@@ -30,12 +30,17 @@ const DEFAULT_SETTINGS = {
     panicSafeUrl: '',
     panicCloseFlagged: false,
     panicMute: false,
+    panicShowSafe: false,
+    lockMinutes: 10,
     cleanSearches: false,
     searchKeywords: [],
     extraBlocklists: [],
     lastBlocklistUpdate: 0,
     lastCleanRange: 'week'
 };
+
+// How long settings stay unlocked after the passcode is entered.
+const LOCK_MINUTES = [1, 5, 10, 30];
 
 const CLEAN_RANGES = {
     today: 1,
@@ -115,6 +120,8 @@ function normalizeSettings(raw) {
         panicSafeUrl: normalizeWebUrl(source.panicSafeUrl),
         panicCloseFlagged: source.panicCloseFlagged === true,
         panicMute: source.panicMute === true,
+        panicShowSafe: source.panicShowSafe === true,
+        lockMinutes: LOCK_MINUTES.includes(Number(source.lockMinutes)) ? Number(source.lockMinutes) : DEFAULT_SETTINGS.lockMinutes,
         cleanSearches: source.cleanSearches === true,
         searchKeywords: normalizeKeywords(source.searchKeywords),
         extraBlocklists: [...new Set((source.extraBlocklists || []).map(normalizeWebUrl).filter(url => url.startsWith('https:')))].slice(0, MAX_EXTRA_BLOCKLISTS),
@@ -164,5 +171,6 @@ module.exports = {
     blurSettingsChanged,
     needsContentScript,
     normalizeWebUrl,
-    MAX_EXTRA_BLOCKLISTS
+    MAX_EXTRA_BLOCKLISTS,
+    LOCK_MINUTES
 };

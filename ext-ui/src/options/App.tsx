@@ -38,6 +38,8 @@ import {
   getBlocklistStatus,
   getCapabilities,
   getLockState,
+  previewSearchCleanup,
+  testBlocklistUrl,
   lockNow,
   setPasscode,
   unlock,
@@ -113,6 +115,15 @@ export function OptionsApp() {
   const [passcodeInput, setPasscodeInput] = useState("")
   const [newPasscode, setNewPasscode] = useState("")
   const [unlocking, setUnlocking] = useState(false)
+  const [useRecovery, setUseRecovery] = useState(false)
+  // Shown once, right after the passcode is set or changed; it isn't stored anywhere readable.
+  const [recoveryCode, setRecoveryCode] = useState("")
+  const [preview, setPreview] = useState<{ count: number; queries: string[]; days: number } | null>(
+    null,
+  )
+  const [previewing, setPreviewing] = useState(false)
+  const [listTests, setListTests] = useState<Record<string, { count?: number; error?: string }>>({})
+  const [testingLists, setTestingLists] = useState(false)
   const mobile = useMemo(isMobileBrowser, [])
   const [incognitoAllowed, setIncognitoAllowed] = useState<boolean | null>(null)
   const [aiBlur, setAiBlur] = useState(true)
@@ -159,10 +170,12 @@ export function OptionsApp() {
   async function onUnlock() {
     setUnlocking(true)
     try {
-      const state = await unlock(passcodeInput)
+      const state = await unlock(passcodeInput, useRecovery)
       if (state.error) throw new Error(state.error)
       setLock(state)
       setPasscodeInput("")
+      setUseRecovery(false)
+      if (state.recovered) toast.success("Passcode removed. Set a new one below if you like.")
       // Whatever was typed before the lock came back is kept, ready to save.
       const latest = await getSettings()
       if (!latest.error) mergeLatest(latest)
@@ -184,11 +197,45 @@ export function OptionsApp() {
       if (state.error) throw new Error(state.error)
       setLock(state)
       setNewPasscode("")
+      setRecoveryCode(state.recoveryCode || "")
       toast.success(remove ? "Passcode removed" : "Passcode saved")
     } catch (error) {
       toast.error(
         error instanceof Error && error.message ? error.message : "Could not save passcode",
       )
+    }
+  }
+
+  async function onPreviewSearches() {
+    setPreviewing(true)
+    try {
+      const response = await previewSearchCleanup(lines(searchKeywords))
+      if (response.error) throw new Error(response.error)
+      setPreview(response)
+    } catch {
+      toast.error("Could not look through your searches")
+    } finally {
+      setPreviewing(false)
+    }
+  }
+
+  async function onTestLists() {
+    const urls = lines(extraBlocklists)
+    if (!urls.length) return
+    setTestingLists(true)
+    try {
+      const results: Record<string, { count?: number; error?: string }> = {}
+      for (const url of urls) {
+        const response = await testBlocklistUrl(url).catch(() => ({
+          ok: false,
+          error: "Could not test this link",
+          count: undefined,
+        }))
+        results[url] = response.ok ? { count: response.count } : { error: response.error }
+      }
+      setListTests(results)
+    } finally {
+      setTestingLists(false)
     }
   }
 
@@ -428,8 +475,9 @@ export function OptionsApp() {
               Settings are locked
             </CardTitle>
             <CardDescription>
-              Enter your passcode to change settings. Cleaning history and Panic still work while
-              locked.
+              {useRecovery
+                ? "Enter the recovery code you saved when you set the passcode. It removes the passcode; your settings stay as they are."
+                : "Enter your passcode to change settings. Cleaning history and Panic still work while locked."}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -441,10 +489,12 @@ export function OptionsApp() {
               }}
             >
               <Input
-                type="password"
+                type={useRecovery ? "text" : "password"}
                 autoFocus
-                autoComplete="current-password"
-                aria-label="Passcode"
+                autoComplete={useRecovery ? "off" : "current-password"}
+                aria-label={useRecovery ? "Recovery code" : "Passcode"}
+                placeholder={useRecovery ? "XXXX-XXXX-XXXX" : undefined}
+                spellCheck={false}
                 value={passcodeInput}
                 onChange={(event) => setPasscodeInput(event.target.value)}
               />
@@ -453,6 +503,22 @@ export function OptionsApp() {
               </Button>
             </form>
           </CardContent>
+          {lock.recovery ? (
+            <CardFooter>
+              <button
+                type="button"
+                className="text-muted-foreground hover:text-foreground text-[11px] underline-offset-2 hover:underline"
+                onClick={() => {
+                  setUseRecovery(!useRecovery)
+                  setPasscodeInput("")
+                }}
+              >
+                {useRecovery
+                  ? "Use the passcode instead"
+                  : "Forgot the passcode? Use the recovery code"}
+              </button>
+            </CardFooter>
+          ) : null}
         </Card>
       </div>
     )
@@ -957,6 +1023,33 @@ export function OptionsApp() {
                 Optional. Up to 5 https links to plain-text domain lists (one domain per line, or
                 hosts-file format). They’re downloaded with the main list; save, then update.
               </FieldDescription>
+              <Button
+                variant="outline"
+                size="sm"
+                className="self-start"
+                disabled={testingLists || !lines(extraBlocklists).length}
+                onClick={onTestLists}
+              >
+                {testingLists ? "Testing…" : "Test these links"}
+              </Button>
+              {Object.keys(listTests).length ? (
+                <ul className="flex flex-col gap-1" aria-label="Link test results">
+                  {Object.entries(listTests).map(([url, entry]) => (
+                    <li key={url} className="flex flex-col text-[11px] leading-snug">
+                      <span className="text-muted-foreground truncate" title={url}>
+                        {url}
+                      </span>
+                      {entry.error ? (
+                        <span className="text-destructive">{entry.error}</span>
+                      ) : (
+                        <span>
+                          Works: {new Intl.NumberFormat().format(entry.count || 0)} domains
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               {listStatus && Object.keys(listStatus.extras).length ? (
                 <ul className="flex flex-col gap-1" aria-label="List sources">
                   {Object.entries(listStatus.extras).map(([url, entry]) => (
@@ -1050,8 +1143,6 @@ export function OptionsApp() {
               <Textarea
                 id="searchKeywords"
                 value={searchKeywords}
-                disabled={!settings.cleanSearches}
-                className={!settings.cleanSearches ? "opacity-60" : undefined}
                 onChange={(event) => {
                   dirty.current.searchKeywords = true
                   setSearchKeywords(event.target.value)
@@ -1062,9 +1153,37 @@ export function OptionsApp() {
               />
               <FieldDescription>
                 A search is removed when it names a filtered site or contains one of these words.
-                Works on Google, Bing, DuckDuckGo, Yahoo, Yandex, Ecosia, Brave, Startpage and
-                Baidu. Words are stored only on this device.
+                Works on Google, Bing, DuckDuckGo, Yahoo, Yandex, Ecosia, Brave, Startpage, Baidu,
+                Qwant, Kagi and Naver, and in YouTube and Reddit searches. Words are stored only on
+                this device.
               </FieldDescription>
+              <Button
+                variant="outline"
+                size="sm"
+                className="self-start"
+                disabled={previewing}
+                onClick={onPreviewSearches}
+              >
+                {previewing ? "Looking…" : "Preview what would be removed"}
+              </Button>
+              {preview ? (
+                <div className="flex flex-col gap-1 text-[11px] leading-snug" aria-live="polite">
+                  <span>
+                    {preview.count
+                      ? `${new Intl.NumberFormat().format(preview.count)} ${preview.count === 1 ? "search" : "searches"} from the last ${preview.days} days would be removed${settings.cleanSearches ? "" : " once you turn this on"}.`
+                      : `Nothing from the last ${preview.days} days would be removed.`}
+                  </span>
+                  {preview.queries.length ? (
+                    <ul className="text-muted-foreground list-disc pl-4">
+                      {preview.queries.map((query) => (
+                        <li key={query} className="truncate">
+                          {query}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
             </Field>
           </CardContent>
         </Card>
@@ -1126,6 +1245,25 @@ export function OptionsApp() {
                   }
                 />
               </Field>
+              <Field orientation="horizontal" className="justify-between gap-4">
+                <FieldContent className="min-w-0">
+                  <FieldLabel htmlFor="panicShowSafe">Always switch to the safe page</FieldLabel>
+                  <FieldDescription>
+                    Open the page above (or a new tab) in front, even when other tabs stay open.
+                  </FieldDescription>
+                </FieldContent>
+                <Switch
+                  id="panicShowSafe"
+                  className="shrink-0"
+                  checked={settings.panicShowSafe}
+                  onCheckedChange={(checked) =>
+                    persistToggle(
+                      { panicShowSafe: checked },
+                      { ...settings, panicShowSafe: checked },
+                    )
+                  }
+                />
+              </Field>
             </FieldGroup>
           </CardContent>
         </Card>
@@ -1135,11 +1273,44 @@ export function OptionsApp() {
             <CardTitle>Passcode</CardTitle>
             <CardDescription>
               {lock?.enabled
-                ? "Settings are locked with a passcode. They stay unlocked for 10 minutes after you enter it."
+                ? `Settings are locked with a passcode. They stay unlocked for ${settings.lockMinutes} ${settings.lockMinutes === 1 ? "minute" : "minutes"} after you enter it.`
                 : "Lock settings so a quick look can’t turn filtering off. It keeps casual hands out; it isn’t strong security."}
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-col gap-3">
+            {recoveryCode ? (
+              <div className="bg-muted/50 flex flex-col gap-1.5 rounded-lg px-3 py-2" role="status">
+                <span className="text-xs font-medium">Your recovery code</span>
+                <code className="font-mono text-sm tracking-wider select-all">{recoveryCode}</code>
+                <span className="text-muted-foreground text-[11px] leading-snug">
+                  Write it down somewhere safe. If you forget the passcode, this code removes it.
+                  It’s shown only now.
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      navigator.clipboard
+                        .writeText(recoveryCode)
+                        .then(() => toast.success("Copied"))
+                        .catch(() => toast.error("Could not copy"))
+                    }
+                  >
+                    Copy
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setRecoveryCode("")}>
+                    I’ve saved it
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+            {lock?.enabled && !lock.recovery && !recoveryCode ? (
+              <p className="text-muted-foreground text-[11px] leading-snug">
+                This passcode has no recovery code yet. Change it (you can reuse the same one) to
+                get one.
+              </p>
+            ) : null}
             <form
               className="flex flex-wrap gap-2"
               onSubmit={(event) => {
@@ -1160,6 +1331,31 @@ export function OptionsApp() {
                 {lock?.enabled ? "Change" : "Set passcode"}
               </Button>
             </form>
+            {lock?.enabled ? (
+              <Field>
+                <FieldLabel>Lock again after</FieldLabel>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  spacing={2}
+                  value={String(settings.lockMinutes)}
+                  onValueChange={(value) => {
+                    if (!value) return
+                    const minutes = Number(value)
+                    persistToggle({ lockMinutes: minutes }, { ...settings, lockMinutes: minutes })
+                  }}
+                  className="grid w-full grid-cols-4"
+                  aria-label="Lock again after"
+                >
+                  {[1, 5, 10, 30].map((minutes) => (
+                    <ToggleGroupItem key={minutes} value={String(minutes)} className="w-full">
+                      {minutes} min
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </Field>
+            ) : null}
           </CardContent>
           {lock?.enabled ? (
             <CardFooter className="flex flex-wrap gap-2">

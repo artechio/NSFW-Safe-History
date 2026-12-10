@@ -23,6 +23,8 @@ const BACKUP_KEYS = [
     'panicSafeUrl',
     'panicCloseFlagged',
     'panicMute',
+    'panicShowSafe',
+    'lockMinutes',
     'cleanSearches',
     'searchKeywords',
     'extraBlocklists',

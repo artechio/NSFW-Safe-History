@@ -520,3 +520,100 @@ test('extra list sources: a good list filters its sites, a web page is refused w
     await tab.close();
     await ext.close();
 });
+
+// Opens the popup as a tab, made to think the active tab is `url`.
+async function popupFor(url) {
+    const popup = await context.newPage();
+    await popup.addInitScript(target => {
+        const query = chrome.tabs.query.bind(chrome.tabs);
+        chrome.tabs.query = (info, callback) => {
+            if (!info || !info.active) return query(info, callback);
+            const tabs = [{ id: 1, url: target }];
+            if (callback) return callback(tabs);
+            return Promise.resolve(tabs);
+        };
+    }, url);
+    await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+    return popup;
+}
+
+test('the popup explains why a site is filtered and blurred', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurEnabled: true } });
+    const popup = await popupFor(`https://${FILTERED}/gallery.html`);
+    await popup.getByRole('button', { name: 'Why?' }).click();
+    await popup.getByText(`You added ${FILTERED} to the sites to filter.`).waitFor();
+    await popup.getByText('Every image and video is blurred because the site is filtered.').waitFor();
+    const plain = await send(ext, { action: 'EXPLAIN_SITE', hostname: PLAIN });
+    assert.equal(plain.filtered, false);
+    assert.equal(plain.blur, 'detected');
+    await popup.close();
+    await ext.close();
+});
+
+test('search cleanup preview lists what would go, and removes nothing', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { cleanSearches: false } });
+    const tab = await context.newPage();
+    await tab.goto('https://www.google.com/search?q=quokka+facts');
+    await tab.waitForTimeout(800);
+    const preview = await send(ext, { action: 'PREVIEW_SEARCH_CLEANUP', keywords: ['quokka'] });
+    assert.ok(preview.count >= 1);
+    assert.ok(preview.queries.includes('quokka facts'));
+    const items = await ext.evaluate(() => chrome.history.search({ text: 'quokka', startTime: 0, maxResults: 50 }));
+    assert.ok(items.length >= 1, 'the preview removed nothing');
+    await tab.close();
+    await ext.close();
+});
+
+test('a list link can be tested without saving it', async () => {
+    const ext = await extensionPage();
+    const good = await send(ext, { action: 'TEST_BLOCKLIST_URL', url: 'https://lists.example.com/good-list.txt' });
+    assert.equal(good.ok, true);
+    assert.equal(good.count, 1);
+    const page = await send(ext, { action: 'TEST_BLOCKLIST_URL', url: 'https://lists.example.com/list-page.html' });
+    assert.equal(page.ok, false);
+    assert.match(page.error, /web page/);
+    const http = await send(ext, { action: 'TEST_BLOCKLIST_URL', url: 'http://lists.example.com/good-list.txt' });
+    assert.equal(http.ok, false);
+    await ext.close();
+});
+
+test('a forgotten passcode can be removed with the recovery code, from the lock screen', async () => {
+    const ext = await extensionPage();
+    const set = await send(ext, { action: 'SET_PASSCODE', passcode: 'abcd' });
+    assert.match(set.recoveryCode, /^\w{4}-\w{4}-\w{4}$/);
+    await send(ext, { action: 'LOCK' });
+    const wrong = await send(ext, { action: 'UNLOCK', passcode: 'AAAA-BBBB-CCCC', recovery: true });
+    assert.ok(wrong.error);
+    const options = await context.newPage();
+    await options.goto(`chrome-extension://${extensionId}/options.html`);
+    await options.getByText('Settings are locked').waitFor();
+    await options.getByRole('button', { name: /Forgot the passcode/ }).click();
+    await options.getByLabel('Recovery code').fill(set.recoveryCode.toLowerCase().replace(/-/g, ' '));
+    await options.getByRole('button', { name: 'Unlock' }).click();
+    await options.getByText('General', { exact: true }).waitFor();
+    const state = await send(ext, { action: 'GET_LOCK_STATE' });
+    assert.equal(state.enabled, false);
+    await options.close();
+    await ext.close();
+});
+
+test('panic can always switch to the safe page', async () => {
+    const ext = await extensionPage();
+    const safeUrl = `https://${PLAIN}/plain.html?safe`;
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { panicSafeUrl: safeUrl, panicShowSafe: true } });
+    const filtered = await context.newPage();
+    await filtered.goto(`https://${FILTERED}/gallery.html?boss`);
+    const result = await send(ext, { action: 'PANIC' });
+    assert.equal(result.ok, true);
+    assert.equal(filtered.isClosed(), true);
+    // Other tabs stay open here, so only the "always switch" option opens the safe page.
+    await ext.waitForFunction(async url => (await chrome.tabs.query({})).some(tab => (tab.pendingUrl || tab.url) === url), safeUrl, { timeout: 10000 });
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { panicSafeUrl: '', panicShowSafe: false } });
+    await ext.evaluate(async url => {
+        const tabs = await chrome.tabs.query({});
+        await chrome.tabs.remove(tabs.filter(tab => (tab.pendingUrl || tab.url) === url).map(tab => tab.id));
+    }, safeUrl);
+    await ext.close();
+});
