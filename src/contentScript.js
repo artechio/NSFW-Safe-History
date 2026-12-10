@@ -174,7 +174,9 @@ function isBlurred(element) {
     if (!MEDIA_TAG.test(element.tagName)) return false;
     if (element.classList.contains('nsfw-blur')) return true;
     if (element.dataset.nsfwRevealed === '1' || element.dataset.nsfwSkip === '1') return false;
-    if (element.getRootNode() !== document) return false;
+    // In web components the site-wide rule doesn't reach (flagged media has the class), but
+    // the "blur until checked" rule does.
+    if (element.getRootNode() !== document) return strictMode() && element.dataset.nsfwChecked !== '1';
     if (siteWideBlur()) return true;
     return strictMode() && element.dataset.nsfwChecked !== '1';
 }
@@ -190,7 +192,9 @@ function reblur(element) {
     delete element.dataset.nsfwRevealed;
     delete element.dataset.nsfwChecked;
     delete element.dataset.nsfwSkip;
-    if (filteringActive() && !(siteListed && element.getRootNode() === document)) {
+    // An explicit "Blur this" works even where blur is set to Off for the site.
+    const blurOn = Boolean(settings && settings.enabled && settings.blurEnabled) && !captchaFrame;
+    if (blurOn && !(siteWideBlur() && element.getRootNode() === document)) {
         element.classList.remove('nsfw-blur');
         applyBlur(element);
     }
@@ -334,7 +338,12 @@ function retry(key) {
     elementsByKey.delete(key);
     const count = (retries.get(key) || 0) + 1;
     retries.set(key, count);
-    if (!elements || count > MAX_RETRIES) return;
+    if (!elements) return;
+    if (count > MAX_RETRIES) {
+        // Couldn't be checked: "blur until checked" mustn't hold it back for good.
+        elements.forEach(markChecked);
+        return;
+    }
     setTimeout(() => {
         elements.forEach(element => {
             if (!element.isConnected) return;
@@ -599,7 +608,18 @@ function backgroundLooksLikePicture(node) {
 
 function considerBackground(node) {
     if (MEDIA_TAG.test(node.tagName) || node === document.documentElement || node === document.body) return;
-    if (!node.dataset || node.dataset.nsfwBg === '1' || !hasBackgroundImage(node)) return;
+    if (!node.dataset) return;
+    if (node.dataset.nsfwBg === '1') {
+        // Checked again: a box can fill with text and buttons after it was marked (a page still
+        // streaming in), or lose its picture.
+        if (!hasBackgroundImage(node) || !backgroundLooksLikePicture(node)) {
+            delete node.dataset.nsfwBg;
+            // Pictures inside it were skipped while it was marked.
+            queueBackgroundScan(node);
+        }
+        return;
+    }
+    if (!hasBackgroundImage(node)) return;
     const rect = node.getBoundingClientRect();
     // Big enough to be a picture, and not inside one that's already blurred.
     if (!bigEnoughToCheck(rect.width, rect.height)) return;
@@ -664,6 +684,29 @@ function queueBackgroundScan(root) {
     }, 200);
 }
 
+// Style and class changes are watched only on pages where backgrounds are blurred (filtered
+// and "All media" sites), with their own observer, so other pages pay nothing for them.
+let bgAttrWatcher = null;
+
+function syncBackgroundWatcher() {
+    const wanted = Boolean(domWatcher) && siteWideBlur();
+    if (wanted && !bgAttrWatcher) {
+        bgAttrWatcher = new MutationObserver(records => {
+            records.forEach(record => {
+                const target = record.target;
+                // Our own class changes land on media or <html>, which are skipped here.
+                if (target && target.nodeType === 1 && target !== document.documentElement && !MEDIA_TAG.test(target.tagName)) {
+                    queueBackgroundElement(target);
+                }
+            });
+        });
+        bgAttrWatcher.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+    } else if (!wanted && bgAttrWatcher) {
+        bgAttrWatcher.disconnect();
+        bgAttrWatcher = null;
+    }
+}
+
 let bgElements = new Set();
 let bgElementTimer = null;
 
@@ -692,6 +735,7 @@ function syncAppearance() {
     root.style.setProperty('--blur-intensity', `${settings.blurIntensity}px`);
     root.classList.toggle('nsfw-site', siteWideBlur());
     root.classList.toggle('nsfw-strict', strictMode());
+    syncBackgroundWatcher();
     if (!filteringActive()) {
         forEachMedia(clearBlur);
     }
@@ -699,8 +743,13 @@ function syncAppearance() {
 }
 
 // Captcha widgets often live on a big host's path (google.com/recaptcha), so check the full URL.
+// A frame's address doesn't change without a new document, so this is worked out once.
+let captchaPage = null;
 function isCaptchaPage() {
-    return hostLooksLikeCaptcha(location.hostname) || (window !== window.top && urlLooksLikeCaptcha(location.href));
+    if (captchaPage === null) {
+        captchaPage = hostLooksLikeCaptcha(location.hostname) || (window !== window.top && urlLooksLikeCaptcha(location.href));
+    }
+    return captchaPage;
 }
 
 function filteringActive() {
@@ -745,12 +794,10 @@ function onMutations(mutations) {
             }
         });
         const target = mutation.target;
-        if (mutation.type === 'attributes' && (mutation.attributeName === 'style' || mutation.attributeName === 'class')) {
-            // Only the elements themselves: their children didn't change.
-            if (siteWideBlur() && target && target.nodeType === 1 && target !== document.documentElement) {
-                queueBackgroundElement(target);
-            }
-            return;
+        // New content inside a marked background box: check the box is still just a picture.
+        if (mutation.type === 'childList' && mutation.addedNodes.length && siteWideBlur() && target && target.closest) {
+            const box = target.closest('[data-nsfw-bg]');
+            if (box) queueBackgroundElement(box);
         }
         if (mutation.type === 'attributes' && target && MEDIA_TAG.test(target.tagName)) {
             // New media in the same element: an earlier reveal or verdict doesn't carry over.
@@ -769,12 +816,13 @@ function onMutations(mutations) {
 function watchDom() {
     if (domWatcher) return;
     domWatcher = new MutationObserver(onMutations);
+    // Runs after this function returns, once domWatcher is set.
+    setTimeout(syncBackgroundWatcher, 0);
     domWatcher.observe(document.documentElement, {
         childList: true,
         subtree: true,
         attributes: true,
-        // style and class: lazy-loaded thumbnails often get their background this way.
-        attributeFilter: ['src', 'poster', 'srcset', 'style', 'class']
+        attributeFilter: ['src', 'poster', 'srcset']
     });
     document.addEventListener('click', onClick, true);
     document.addEventListener('playing', onVideoPlay, true);

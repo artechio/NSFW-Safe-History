@@ -39,6 +39,7 @@ import {
   getCapabilities,
   getLockState,
   previewSearchCleanup,
+  cleanSearchesNow,
   testBlocklistUrl,
   lockNow,
   setPasscode,
@@ -122,6 +123,8 @@ export function OptionsApp() {
     null,
   )
   const [previewing, setPreviewing] = useState(false)
+  const [showExamples, setShowExamples] = useState(false)
+  const [cleaningSearches, setCleaningSearches] = useState(false)
   const [listTests, setListTests] = useState<Record<string, { count?: number; error?: string }>>({})
   const [testingLists, setTestingLists] = useState(false)
   const mobile = useMemo(isMobileBrowser, [])
@@ -212,10 +215,29 @@ export function OptionsApp() {
       const response = await previewSearchCleanup(lines(searchKeywords))
       if (response.error) throw new Error(response.error)
       setPreview(response)
+      setShowExamples(false)
     } catch {
       toast.error("Could not look through your searches")
     } finally {
       setPreviewing(false)
+    }
+  }
+
+  async function onCleanSearchesNow() {
+    setCleaningSearches(true)
+    try {
+      const response = await cleanSearchesNow(lines(searchKeywords))
+      if (response.error) throw new Error(response.error)
+      setPreview(null)
+      toast.success(
+        response.deleted
+          ? `Removed ${new Intl.NumberFormat().format(response.deleted)} ${response.deleted === 1 ? "search" : "searches"}`
+          : "Nothing to remove",
+      )
+    } catch {
+      toast.error("Could not remove those searches")
+    } finally {
+      setCleaningSearches(false)
     }
   }
 
@@ -232,6 +254,7 @@ export function OptionsApp() {
           count: undefined,
         }))
         results[url] = response.ok ? { count: response.count } : { error: response.error }
+        if (Object.keys(results).length >= 5) break
       }
       setListTests(results)
     } finally {
@@ -277,15 +300,20 @@ export function OptionsApp() {
   useEffect(() => {
     if (!lock?.enabled || lock.locked) return
     const timer = window.setInterval(refreshLock, 30000)
+    // And right when it ends.
+    const ending = lock.until
+      ? window.setTimeout(refreshLock, Math.max(0, lock.until - Date.now()) + 250)
+      : 0
     const onVisible = () => {
       if (document.visibilityState === "visible") refreshLock()
     }
     document.addEventListener("visibilitychange", onVisible)
     return () => {
       window.clearInterval(timer)
+      window.clearTimeout(ending)
       document.removeEventListener("visibilitychange", onVisible)
     }
-  }, [lock?.enabled, lock?.locked])
+  }, [lock?.enabled, lock?.locked, lock?.until])
 
   useEffect(
     () =>
@@ -356,6 +384,8 @@ export function OptionsApp() {
           ? { ...saved, blurIntensity: current.blurIntensity, nsfwThreshold: current.nsfwThreshold }
           : saved,
       )
+      // A shorter lock time applies to the unlock already running.
+      if ("lockMinutes" in patch) await refreshLock()
     } catch {
       toast.error("Could not save setting")
       const latest = await getSettings().catch(() => null)
@@ -383,7 +413,17 @@ export function OptionsApp() {
       if (wasLocked(next)) return
       if (next.error) throw new Error(next.error)
       applySettings(next)
-      toast.success("Settings saved")
+      const typed = patch.searchKeywords
+        ? new Set(patch.searchKeywords.map((word) => word.toLowerCase())).size
+        : 0
+      const dropped = patch.searchKeywords ? typed - (next.searchKeywords || []).length : 0
+      if (dropped > 0)
+        toast.warning(
+          `Settings saved, but ${dropped} ${dropped === 1 ? "word was" : "words were"} left out: too short (under 3 letters, or 2 in Chinese, Japanese or Thai), too long, or a repeat.`,
+        )
+      else toast.success("Settings saved")
+      // New list sources are downloaded straight away; show how they did.
+      if (patch.extraBlocklists) void onUpdateBlocklist()
     } catch {
       toast.error("Could not save settings")
     } finally {
@@ -401,7 +441,9 @@ export function OptionsApp() {
         ? Object.values(response.status.extras).filter((entry) => entry.error).length
         : 0
       if (response.status?.main.error)
-        toast.error(`List not updated: ${response.status.main.error}`)
+        toast.warning(
+          `Main list not updated (${response.status.main.error}). Using the last good copy${failed ? `; ${failed} more ${failed === 1 ? "source" : "sources"} failed` : ""}.`,
+        )
       else if (failed)
         toast.warning(
           `List updated (${response.count} domains), but ${failed} ${failed === 1 ? "source" : "sources"} failed`,
@@ -1014,6 +1056,7 @@ export function OptionsApp() {
                 onChange={(event) => {
                   dirty.current.extraBlocklists = true
                   setExtraBlocklists(event.target.value)
+                  setListTests({})
                 }}
                 rows={3}
                 spellCheck={false}
@@ -1021,7 +1064,8 @@ export function OptionsApp() {
               />
               <FieldDescription>
                 Optional. Up to 5 https links to plain-text domain lists (one domain per line, or
-                hosts-file format). They’re downloaded with the main list; save, then update.
+                hosts-file format). They’re downloaded when you save, and with the main list after
+                that.
               </FieldDescription>
               <Button
                 variant="outline"
@@ -1146,6 +1190,7 @@ export function OptionsApp() {
                 onChange={(event) => {
                   dirty.current.searchKeywords = true
                   setSearchKeywords(event.target.value)
+                  setPreview(null)
                 }}
                 rows={3}
                 spellCheck={false}
@@ -1167,13 +1212,35 @@ export function OptionsApp() {
                 {previewing ? "Looking…" : "Preview what would be removed"}
               </Button>
               {preview ? (
-                <div className="flex flex-col gap-1 text-[11px] leading-snug" aria-live="polite">
+                <div className="flex flex-col gap-1.5 text-[11px] leading-snug" aria-live="polite">
                   <span>
                     {preview.count
-                      ? `${new Intl.NumberFormat().format(preview.count)} ${preview.count === 1 ? "search" : "searches"} from the last ${preview.days} days would be removed${settings.cleanSearches ? "" : " once you turn this on"}.`
-                      : `Nothing from the last ${preview.days} days would be removed.`}
+                      ? `${new Intl.NumberFormat().format(preview.count)} ${preview.count === 1 ? "search" : "searches"} from the last ${preview.days} days ${preview.count === 1 ? "matches" : "match"}. ${settings.cleanSearches ? "New searches like these are removed as you search;" : "Turning this on removes new searches like these;"} older ones stay until you remove them.`
+                      : `Nothing from the last ${preview.days} days matches.`}
                   </span>
-                  {preview.queries.length ? (
+                  {preview.count ? (
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={cleaningSearches}
+                        onClick={onCleanSearchesNow}
+                      >
+                        {cleaningSearches ? "Removing…" : "Remove these now"}
+                      </Button>
+                      {preview.queries.length ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-expanded={showExamples}
+                          onClick={() => setShowExamples((value) => !value)}
+                        >
+                          {showExamples ? "Hide examples" : "Show examples"}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {showExamples && preview.queries.length ? (
                     <ul className="text-muted-foreground list-disc pl-4">
                       {preview.queries.map((query) => (
                         <li key={query} className="truncate">
@@ -1192,7 +1259,8 @@ export function OptionsApp() {
           <CardHeader>
             <CardTitle>Panic button</CardTitle>
             <CardDescription>
-              What Panic does besides closing filtered tabs and cleaning today’s history.
+              What Panic does besides closing filtered tabs and cleaning the last 24 hours of
+              history.
             </CardDescription>
           </CardHeader>
           <CardContent>

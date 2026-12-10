@@ -17,7 +17,7 @@ NSFW Safe History cleans adult sites from browsing history and blurs NSFW images
 
 ## What leaves your device
 
-Image pixels, page contents, and browsing history are not uploaded. To classify an image, the extension reads images from the same site directly in the page. Other images may be fetched again from the site that already served them, without cookies. With Data Saver on, they are not fetched again. Nothing is sent anywhere else. The only network request is a weekly download of a public plain-text adult-domain list from [Steven Black's porn-only hosts list](https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts). No user data is sent with that request. If you add extra list sources in Settings, those addresses are downloaded the same way, also without any user data.
+Image pixels, page contents, and browsing history are not uploaded. To classify an image, the extension reads images from the same site directly in the page. Other images may be fetched again from the site that already served them, without cookies. With Data Saver on, they are not fetched again. Nothing is sent anywhere else. The only network request is a weekly download of a public plain-text adult-domain list from [Steven Black's porn-only hosts list](https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts). If GitHub can't be reached, the same file is fetched from its [jsDelivr mirror](https://cdn.jsdelivr.net/gh/StevenBlack/hosts@master/alternates/porn-only/hosts). No user data is sent with that request. If you add extra list sources in Settings, those addresses are downloaded the same way, also without any user data.
 
 ## Reporting a wrong blur
 

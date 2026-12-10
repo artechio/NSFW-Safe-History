@@ -44,6 +44,8 @@ async function classifyUrl(url) {
         await getModel();
         return [{ className: 'Porn', probability: 0.99 }, { className: 'Neutral', probability: 0.01 }];
     }
+    // And these always fail, to test what happens when an image can't be checked.
+    if (typeof __E2E__ !== 'undefined' && __E2E__ && url.includes('e2e-error')) throw new Error('Test failure');
     const source = await loadImage(url);
     const width = source.naturalWidth || source.width;
     const height = source.naturalHeight || source.height;

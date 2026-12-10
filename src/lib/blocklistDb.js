@@ -15,25 +15,54 @@ function openDb() {
     });
 }
 
+// Runs one transaction and closes the connection afterwards, so a service worker that
+// stays awake doesn't pile up open connections.
+async function withStore(mode, run) {
+    const db = await openDb();
+    try {
+        return await new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE, mode);
+            let result;
+            Promise.resolve(run(tx.objectStore(STORE), value => { result = value; })).catch(reject);
+            tx.oncomplete = () => resolve(result);
+            tx.onerror = () => reject(tx.error);
+            tx.onabort = () => reject(tx.error);
+        });
+    } finally {
+        db.close();
+    }
+}
+
 function readDomains(key = DOMAINS_KEY) {
-    return openDb().then(db => new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, 'readonly');
-        const request = tx.objectStore(STORE).get(key);
-        request.onsuccess = () => resolve(Array.isArray(request.result) ? request.result : []);
-        request.onerror = () => reject(request.error);
-    }));
+    return withStore('readonly', (store, done) => {
+        const request = store.get(key);
+        request.onsuccess = () => done(Array.isArray(request.result) ? request.result : []);
+    });
 }
 
 function writeDomains(domains, key = DOMAINS_KEY) {
-    return openDb().then(db => new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, 'readwrite');
-        tx.objectStore(STORE).put(domains, key);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-    }));
+    return withStore('readwrite', store => {
+        store.put(domains, key);
+    });
+}
+
+function listKeys() {
+    return withStore('readonly', (store, done) => {
+        const request = store.getAllKeys();
+        request.onsuccess = () => done(request.result || []);
+    });
+}
+
+function deleteKeys(keys) {
+    if (!keys.length) return Promise.resolve();
+    return withStore('readwrite', store => {
+        for (const key of keys) store.delete(key);
+    });
 }
 
 module.exports = {
     readDomains,
-    writeDomains
+    writeDomains,
+    listKeys,
+    deleteKeys
 };

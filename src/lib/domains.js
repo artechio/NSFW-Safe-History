@@ -1,4 +1,6 @@
 const BLOCKLIST_URL = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts';
+// The same file through jsDelivr, used when GitHub can't be reached.
+const BLOCKLIST_MIRROR_URL = 'https://cdn.jsdelivr.net/gh/StevenBlack/hosts@master/alternates/porn-only/hosts';
 const BLOCKLIST_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const IPV4 = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 
@@ -50,9 +52,11 @@ function parseDomainList(text) {
 
 // A list that suddenly lost more than half its entries is more likely a broken upstream file
 // than a real change, so it's ignored unless you changed the sources yourself.
-function acceptBlocklist(next, previousCount, changedSources) {
+// Guards the main list against a broken download: a copy less than half the size of the
+// last good one is ignored. Extra lists aren't checked, since you add and remove those.
+function acceptBlocklist(next, previousCount) {
     if (!next || !next.length) return false;
-    if (changedSources || previousCount < 1000) return true;
+    if (!previousCount || previousCount < 1000) return true;
     return next.length >= previousCount * 0.5;
 }
 
@@ -119,6 +123,7 @@ function siteKey(hostname) {
 module.exports = {
     siteKey,
     BLOCKLIST_URL,
+    BLOCKLIST_MIRROR_URL,
     BLOCKLIST_INTERVAL_MS,
     parseHosts,
     parseDomainList,

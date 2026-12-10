@@ -20,23 +20,37 @@ const ENGINES = [
     { host: /(^|\.)baidu\.com$/, path: /^\/s/, params: ['wd', 'word'] }
 ];
 
-// Site names shorter than this are too likely to be ordinary words ("cam", "tube"), unless
-// the name itself plainly reads as adult ("xnxx").
+const SITE_NAMES = new Set(require('./siteNames'));
+// Your own added sites count by name too, if the name is this long ("mysite" for mysite.com).
 const MIN_LABEL_LENGTH = 6;
-const MIN_ADULT_LABEL_LENGTH = 4;
-// A name that plainly reads as adult counts even if the list has it under one ending only.
-const ADULT_MARKER = /porn|sex|xxx|fuck|nude|naked|milf|hentai|xvid|xnxx|xham|pussy|slut|whore|nsfw|erotic|fetish|bdsm|jizz|incest|bokep|fap/;
-// Any other name must be listed under this many endings (pornhub.com, .net, .xxx ...). That
-// skips one-off squats such as reddit.rest or facebook.bi and ordinary words like camera.com.
-const MIN_ENDINGS = 3;
-// Ordinary words and big platforms that still slip through the rules above.
+// Kept for your own list: names that are ordinary words or big platforms.
 const NOT_SITE_NAMES = new Set([
     'reddit', 'facebook', 'tiktok', 'twitter', 'instagram', 'youtube', 'google', 'github',
-    'wordpress', 'blogspot', 'tumblr', 'netlify', 'weebly', 'amazonaws', 'cloudfront',
-    'adults', 'amateur', 'granny', 'leaked', 'superchat', 'virgins', 'strangeland', 'mobiblog',
-    'motherless', 'semyana', 'kashtanka', 'videos', 'online', 'camera', 'private', 'german',
-    'passion', 'mature', 'sexy', 'essex', 'sussex', 'middlesex', 'nudeln', 'sextant', 'sexton'
+    'wordpress', 'blogspot', 'tumblr', 'netlify', 'weebly', 'amazonaws', 'cloudfront'
 ]);
+
+// Scripts written without spaces between words: a keyword there is found anywhere in the text.
+const NO_SPACE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+// Scripts where words take prefixes and endings ("السكس", "سکسی", "порнофильмы"): a keyword
+// matches at the start of a word, after an optional Arabic "ال".
+const AFFIX_SCRIPT = /[\p{Script=Arabic}\p{Script=Cyrillic}\p{Script=Hebrew}]/u;
+
+// One form for text from any keyboard: NFKC, lower case, Arabic and Persian letters folded
+// (ك→ک, ي/ى→ی, ة→ه, أ/إ/آ→ا), no tatweel or vowel marks, the Persian half-space as a space,
+// and single spaces.
+function normalizeText(value) {
+    return String(value || '')
+        .normalize('NFKC')
+        .toLowerCase()
+        .replace(/[ً-ٰٟـ]/g, '')
+        .replace(/ك/g, 'ک')
+        .replace(/[يى]/g, 'ی')
+        .replace(/ة/g, 'ه')
+        .replace(/[أإآ]/g, 'ا')
+        .replace(/[‌‍‎‏]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
 
 function searchQuery(url) {
     let parsed;
@@ -51,46 +65,27 @@ function searchQuery(url) {
     if (!engine) return '';
     for (const name of engine.params) {
         const value = parsed.searchParams.get(name);
-        if (value) return value.trim().toLowerCase();
+        if (value) return normalizeText(value);
     }
     return '';
 }
 
-// "pornhub.com" -> "pornhub": the name people type when they search for a site. Only a
-// registrable domain counts: "nsfw.reddit.com" must not turn "reddit" into a site name.
+// "mysite.com" -> "mysite": the name of a site you added yourself, if it isn't a common word.
 function siteLabel(domain) {
     const host = String(domain || '').toLowerCase().replace(/^www\./, '');
     const key = siteKey(host);
     if (key !== host) return '';
     const label = key.split('.')[0] || '';
-    if (NOT_SITE_NAMES.has(label)) return '';
-    const adult = ADULT_MARKER.test(label);
-    return label.length >= (adult ? MIN_ADULT_LABEL_LENGTH : MIN_LABEL_LENGTH) ? label : '';
+    if (NOT_SITE_NAMES.has(label) || label.length < MIN_LABEL_LENGTH) return '';
+    return label;
 }
 
-function buildLabelSet(domains) {
-    const endings = new Map();
-    for (const domain of domains || []) {
-        const label = siteLabel(domain);
-        if (!label) continue;
-        if (ADULT_MARKER.test(label)) {
-            endings.set(label, MIN_ENDINGS);
-            continue;
-        }
-        const key = siteKey(String(domain).toLowerCase().replace(/^www\./, ''));
-        const seen = endings.get(label);
-        if (seen === MIN_ENDINGS) continue;
-        const set = seen instanceof Set ? seen : new Set();
-        set.add(key.slice(label.length + 1));
-        endings.set(label, set.size >= MIN_ENDINGS ? MIN_ENDINGS : set);
-    }
-    const labels = new Set();
-    for (const [label, value] of endings) if (value === MIN_ENDINGS) labels.add(label);
-    return labels;
+// The built-in names of well-known adult sites. (Up to 2.5.0 names were taken from the whole
+// domain list, which turned ordinary words into "sites".)
+function buildLabelSet() {
+    return new Set(SITE_NAMES);
 }
 
-// Builds the labels once for a user's own short list, where every entry is meant: no
-// endings rule, just the registrable-name and stop-word checks.
 function buildCustomLabelSet(domains) {
     const labels = new Set();
     for (const domain of domains || []) {
@@ -104,29 +99,50 @@ function escapeRegExp(text) {
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Whole words only: "sex" must not match "Essex", nor "ass" match "password".
+const WORD_EDGE = '(?:^|[^\\p{L}\\p{N}])';
+const WORD_END = '(?=$|[^\\p{L}\\p{N}])';
+
+function keywordPattern(word) {
+    const text = escapeRegExp(word);
+    if (NO_SPACE_SCRIPT.test(word)) return text;
+    if (AFFIX_SCRIPT.test(word)) return `${WORD_EDGE}(?:ال)?${text}`;
+    // Latin and others: whole words only, so "sex" doesn't match "Essex" nor "ass" "password".
+    return `${WORD_EDGE}${text}${WORD_END}`;
+}
+
 function keywordMatcher(keywords) {
-    const words = (keywords || []).filter(Boolean);
+    const words = (keywords || []).map(normalizeText).filter(Boolean);
     if (!words.length) return null;
-    return new RegExp(`(^|[^\\p{L}\\p{N}])(${words.map(escapeRegExp).join('|')})(?=$|[^\\p{L}\\p{N}])`, 'u');
+    return new RegExp(words.map(keywordPattern).join('|'), 'u');
+}
+
+// Shortest keyword: 3 characters, or 2 in scripts where a word is often two characters (色情).
+function keywordLongEnough(word) {
+    return word.length >= (NO_SPACE_SCRIPT.test(word) ? 2 : 3);
 }
 
 function normalizeKeywords(values) {
     const seen = new Set();
     const out = [];
     for (const value of values || []) {
-        const word = String(value || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 60);
-        if (word.length < 3 || seen.has(word)) continue;
+        const word = normalizeText(value).slice(0, 60);
+        if (!keywordLongEnough(word) || seen.has(word)) continue;
         seen.add(word);
         out.push(word);
     }
     return out.slice(0, 200);
 }
 
+// The typed words that normalizeKeywords drops, so Settings can say which and why.
+function rejectedKeywords(values) {
+    return (values || []).map(value => String(value || '').trim())
+        .filter(value => value && !keywordLongEnough(normalizeText(value)));
+}
+
 // True when the query names a filtered site (as a domain or its name) or holds one of the
 // user's own keywords.
 function queryLooksFiltered(query, { domains, labels, keywords } = {}) {
-    const text = String(query || '').toLowerCase();
+    const text = normalizeText(query);
     if (!text) return false;
     const tokens = text.split(/[^a-z0-9.-]+/).filter(Boolean);
     for (const token of tokens) {
@@ -135,11 +151,11 @@ function queryLooksFiltered(query, { domains, labels, keywords } = {}) {
         // "pornhub-downloader" names the site too.
         const names = new Set([bare.split('.')[0], ...bare.split(/[.-]/)]);
         for (const name of names) {
-            if (labels && name.length >= MIN_ADULT_LABEL_LENGTH && labels.has(name)) return true;
+            if (labels && name.length >= 4 && labels.has(name)) return true;
         }
     }
     const matcher = keywords instanceof RegExp ? keywords : keywordMatcher(keywords);
     return Boolean(matcher && matcher.test(text));
 }
 
-module.exports = { searchQuery, siteLabel, buildLabelSet, buildCustomLabelSet, keywordMatcher, normalizeKeywords, queryLooksFiltered, MIN_LABEL_LENGTH };
+module.exports = { searchQuery, siteLabel, buildLabelSet, buildCustomLabelSet, keywordMatcher, normalizeKeywords, rejectedKeywords, normalizeText, queryLooksFiltered, MIN_LABEL_LENGTH, SITE_NAMES };
