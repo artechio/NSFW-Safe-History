@@ -26,7 +26,10 @@ const DISGUISE_ICONS = {
     document: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 1h7l3 3v11H3z" fill="#fff" stroke="#5f6368"/><path d="M5 7h6M5 9.5h6M5 12h4" stroke="#5f6368"/></svg>')}`,
     search: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="#5f6368" stroke-width="2"/><path d="M10 10l4.5 4.5" stroke="#5f6368" stroke-width="2"/></svg>')}`
 };
-const SHADOW_CSS = 'img.nsfw-blur:not([data-nsfw-peek]),video.nsfw-blur:not([data-nsfw-peek]){filter:blur(var(--blur-intensity,20px))!important;cursor:pointer}';
+const SHADOW_CSS = 'img.nsfw-blur:not([data-nsfw-peek]),video.nsfw-blur:not([data-nsfw-peek]){filter:blur(var(--blur-intensity,20px))!important;cursor:pointer}'
+    // "Blur until checked" reaches into web components too.
+    + ':host-context(html.nsfw-strict) img:not([data-nsfw-checked]):not([data-nsfw-revealed]):not([data-nsfw-skip]):not([data-nsfw-peek]),'
+    + ':host-context(html.nsfw-strict) video:not([data-nsfw-checked]):not([data-nsfw-revealed]):not([data-nsfw-skip]):not([data-nsfw-peek]){filter:blur(var(--blur-intensity,20px))!important;cursor:pointer}';
 
 const elementsByKey = new Map();
 const queued = new Set();
@@ -110,7 +113,10 @@ function mediaPayload(element, key) {
         const frame = captureFrame(element, element.naturalWidth, element.naturalHeight);
         if (frame) return frame;
     }
-    if (key.startsWith('blob:') || saveData()) return '';
+    if (key.startsWith('blob:')) return '';
+    // Data Saver skips the second download, except in "blur until checked" mode, where an
+    // unchecked image would otherwise stay blurred for good.
+    if (saveData() && !strictMode()) return '';
     return key;
 }
 
@@ -246,8 +252,12 @@ function onContextMenu(event) {
 // One listener for the whole page: the first click on blurred media reveals it, later clicks
 // go through to the page as normal.
 function blurredTarget(event) {
-    for (const node of event.composedPath()) {
-        if (isBlurred(node)) return node;
+    const path = event.composedPath();
+    const first = path[0];
+    const onControl = Boolean(first && first.closest && first.closest(INTERACTIVE));
+    for (const node of path) {
+        // A blurred background box can hold buttons and fields; those keep working.
+        if (isBlurred(node) && !(onControl && node.dataset.nsfwBg === '1')) return node;
         if (node === document.body) break;
     }
     // Keyboard clicks have no pointer position; buttons, dialogs and form fields over media
@@ -381,8 +391,9 @@ function renderedSizeOk(element, rect) {
     return bigEnoughToCheck(box.width, box.height);
 }
 
+// Needs the on-device model: without it nothing could ever be cleared.
 function strictMode() {
-    return filteringActive() && !siteListed && Boolean(settings && settings.blurUntilChecked);
+    return filteringActive() && !siteListed && Boolean(settings && settings.blurUntilChecked && settings.aiBlur !== false);
 }
 
 function enqueue(element, rect) {
@@ -416,8 +427,11 @@ function enqueue(element, rect) {
         return;
     }
     const payload = mediaPayload(element, key);
-    if (planMedia({ tag: element.tagName, siteListed, url: payload }) !== 'classify') return;
-    if (urlLooksLikeCaptcha(key)) return;
+    if (planMedia({ tag: element.tagName, siteListed, url: payload }) !== 'classify' || urlLooksLikeCaptcha(key)) {
+        // Can't be checked, so "blur until checked" mustn't hold it back forever.
+        markChecked(element);
+        return;
+    }
 
     remember(key, element);
     queued.add(key);
@@ -425,10 +439,15 @@ function enqueue(element, rect) {
     scheduleFlush();
 }
 
+// true (flagged), false (clean) or null (the check failed: never counted as clean).
 function classifyOne(payload) {
     return sendMessage({ action: 'CLASSIFY_URLS', urls: [payload] })
-        .then(response => Boolean(response && response.results && response.results[0] && response.results[0].nsfw))
-        .catch(() => false);
+        .then(response => {
+            const result = response && response.results && response.results[0];
+            if (!result || result.error) return null;
+            return Boolean(result.nsfw);
+        })
+        .catch(() => null);
 }
 
 // Blur a video only when two frames taken a moment apart are both flagged.
@@ -436,7 +455,8 @@ function classifyOne(payload) {
 async function checkVideoFrames(video) {
     const first = captureVideoFrame(video);
     if (!first) return null;
-    if (!(await classifyOne(first))) return false;
+    const firstVerdict = await classifyOne(first);
+    if (firstVerdict !== true) return firstVerdict;
     await new Promise(resolve => setTimeout(resolve, SECOND_FRAME_DELAY_MS));
     const second = captureVideoFrame(video);
     if (!second || !filteringActive()) return null;
@@ -555,46 +575,111 @@ function scan(root) {
 
 // ---- CSS background images (thumbnails drawn as backgrounds), on filtered sites only ----
 
-const BG_SCAN_LIMIT = 3000;
-let bgQueue = [];
+// Elements looked at per slice; the walk continues in the next slice, so long pages are
+// covered without one long freeze.
+const BG_SLICE = 400;
+const BG_TEXT_LIMIT = 80;
+let bgQueue = new Set();
 let bgTimer = null;
+let bgJobs = [];
+let bgRunning = false;
 
 function hasBackgroundImage(element) {
     const image = getComputedStyle(element).backgroundImage;
     return Boolean(image) && image !== 'none' && image.includes('url(');
 }
 
+// A picture, not a section of the page: no controls inside and hardly any text. Blurring a
+// wrapper would blur everything in it.
+function backgroundLooksLikePicture(node) {
+    if (node.matches(INTERACTIVE) || node.querySelector(INTERACTIVE)) return false;
+    if ((node.textContent || '').trim().length > BG_TEXT_LIMIT) return false;
+    return !looksLikeCaptcha(node);
+}
+
+function considerBackground(node) {
+    if (MEDIA_TAG.test(node.tagName) || node === document.documentElement || node === document.body) return;
+    if (!node.dataset || node.dataset.nsfwBg === '1' || !hasBackgroundImage(node)) return;
+    const rect = node.getBoundingClientRect();
+    // Big enough to be a picture, and not inside one that's already blurred.
+    if (!bigEnoughToCheck(rect.width, rect.height)) return;
+    if (node.parentElement && node.parentElement.closest('[data-nsfw-bg]')) return;
+    if (backgroundLooksLikePicture(node)) node.dataset.nsfwBg = '1';
+}
+
+function runBackgroundJobs() {
+    if (bgRunning) return;
+    bgRunning = true;
+    const step = () => {
+        if (!siteWideBlur()) {
+            bgJobs = [];
+            bgRunning = false;
+            return;
+        }
+        let budget = BG_SLICE;
+        while (budget > 0 && bgJobs.length) {
+            const job = bgJobs[0];
+            const node = job.next;
+            if (!node) {
+                bgJobs.shift();
+                continue;
+            }
+            considerBackground(node);
+            job.next = job.walker.nextNode();
+            budget -= 1;
+        }
+        if (bgJobs.length) {
+            (window.requestIdleCallback || setTimeout)(step, window.requestIdleCallback ? { timeout: 500 } : 16);
+        } else {
+            bgRunning = false;
+        }
+    };
+    step();
+}
+
 function scanBackgrounds(root) {
     if (!siteWideBlur() || !root) return;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-    let node = root.nodeType === 1 ? root : walker.nextNode();
-    let seen = 0;
-    while (node && seen < BG_SCAN_LIMIT) {
-        seen += 1;
-        if (!MEDIA_TAG.test(node.tagName) && node !== document.documentElement && node !== document.body
-            && node.dataset && node.dataset.nsfwBg !== '1' && hasBackgroundImage(node)) {
-            const rect = node.getBoundingClientRect();
-            // Big enough to be a picture, and not inside one that's already blurred.
-            if (bigEnoughToCheck(rect.width, rect.height) && !(node.parentElement && node.parentElement.closest('[data-nsfw-bg]'))) {
-                node.dataset.nsfwBg = '1';
-            }
-        }
-        node = walker.nextNode();
-    }
+    bgJobs.push({ walker, next: root.nodeType === 1 ? root : walker.nextNode() });
+    runBackgroundJobs();
 }
 
 function queueBackgroundScan(root) {
-    if (!siteWideBlur()) return;
-    bgQueue.push(root);
+    if (!siteWideBlur() || !root) return;
+    bgQueue.add(root);
     if (bgTimer) return;
     bgTimer = setTimeout(() => {
         bgTimer = null;
-        const roots = bgQueue;
-        bgQueue = [];
+        const roots = [...bgQueue];
+        bgQueue = new Set();
+        // A whole-document scan covers everything else queued.
+        if (roots.includes(document)) {
+            bgJobs = [];
+            scanBackgrounds(document.documentElement);
+            return;
+        }
         roots.forEach(item => {
-            if (item === document || item.isConnected) scanBackgrounds(item === document ? document.documentElement : item);
+            if (item.isConnected) scanBackgrounds(item);
         });
     }, 200);
+}
+
+let bgElements = new Set();
+let bgElementTimer = null;
+
+// Style and class changes are frequent, so each changed element is checked once, batched.
+function queueBackgroundElement(element) {
+    bgElements.add(element);
+    if (bgElementTimer) return;
+    bgElementTimer = setTimeout(() => {
+        bgElementTimer = null;
+        const elements = [...bgElements];
+        bgElements = new Set();
+        if (!siteWideBlur()) return;
+        elements.forEach(element => {
+            if (element.isConnected) considerBackground(element);
+        });
+    }, 250);
 }
 
 function siteWideBlur() {
@@ -660,6 +745,13 @@ function onMutations(mutations) {
             }
         });
         const target = mutation.target;
+        if (mutation.type === 'attributes' && (mutation.attributeName === 'style' || mutation.attributeName === 'class')) {
+            // Only the elements themselves: their children didn't change.
+            if (siteWideBlur() && target && target.nodeType === 1 && target !== document.documentElement) {
+                queueBackgroundElement(target);
+            }
+            return;
+        }
         if (mutation.type === 'attributes' && target && MEDIA_TAG.test(target.tagName)) {
             // New media in the same element: an earlier reveal or verdict doesn't carry over.
             delete target.dataset.nsfwRevealed;
@@ -681,7 +773,8 @@ function watchDom() {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['src', 'poster', 'srcset']
+        // style and class: lazy-loaded thumbnails often get their background this way.
+        attributeFilter: ['src', 'poster', 'srcset', 'style', 'class']
     });
     document.addEventListener('click', onClick, true);
     document.addEventListener('playing', onVideoPlay, true);
@@ -787,7 +880,7 @@ function applySiteStatus(response, options = {}) {
     captchaFrame = Boolean(response.captchaFrame) || isCaptchaPage();
     // "Always blur" sites are blurred like filtered ones; only their history is left alone.
     siteListed = (Boolean(response.listed) || Boolean(response.alwaysBlur)) && !captchaFrame;
-    blurAllowed = !response.inExcluded && !response.blurDisabled;
+    blurAllowed = !response.blurDisabled;
     syncAppearance();
     if (captchaFrame) {
         forEachMedia(clearBlur);

@@ -232,8 +232,9 @@ export function PopupApp() {
       if (response?.locked) {
         setBlurEnabled(!checked)
         lockedToast()
-      }
+      } else if (response?.error) throw new Error(response.error)
     } catch {
+      setBlurEnabled(!checked)
       toast.error("Could not update blur")
     }
   }
@@ -459,7 +460,7 @@ export function PopupApp() {
                 setConfirmAll(false)
               }}
               className="grid w-full grid-cols-2"
-              disabled={busy || loading || !enabled}
+              disabled={busy || loading}
             >
               <ToggleGroupItem value="today" className="w-full">
                 Today
@@ -478,7 +479,7 @@ export function PopupApp() {
             <Button
               variant="destructive"
               className="w-full"
-              disabled={busy || loading || !enabled}
+              disabled={busy || loading}
               onClick={onClear}
             >
               {busy ? (
@@ -531,7 +532,7 @@ export function PopupApp() {
         <Button
           variant="outline"
           className="w-full"
-          disabled={panicking || loading || !enabled}
+          disabled={panicking || loading}
           onClick={onPanic}
           title="Close every filtered tab and clean today’s history"
         >

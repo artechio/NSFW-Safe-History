@@ -22,6 +22,40 @@ function parseHosts(text) {
     return [...domains];
 }
 
+const LIST_IPS = new Set(['0.0.0.0', '127.0.0.1', '::', '::1', '::0']);
+
+// Stricter reader for lists you add yourself: each line is "domain" or "0.0.0.0 domain".
+// Anything else (HTML, adblock rules, prose) is skipped, so a wrong link can't turn random
+// words into filtered sites. Returns { domains, error }.
+function parseDomainList(text) {
+    const body = String(text || '');
+    if (/^\s*</.test(body) || /<html[\s>]/i.test(body.slice(0, 2000))) {
+        return { domains: [], error: 'This is a web page, not a domain list. Use the raw file link.' };
+    }
+    const domains = new Set();
+    for (const rawLine of body.split('\n')) {
+        const line = rawLine.split('#')[0].trim();
+        if (!line) continue;
+        const parts = line.split(/\s+/);
+        let candidate = '';
+        if (parts.length === 1) candidate = parts[0];
+        else if (parts.length === 2 && LIST_IPS.has(parts[0])) candidate = parts[1];
+        else continue;
+        const domain = normalizeDomain(candidate);
+        if (domain && domain.includes('.')) domains.add(domain);
+    }
+    if (!domains.size) return { domains: [], error: 'No domains found. Use a plain list or hosts file.' };
+    return { domains: [...domains], error: '' };
+}
+
+// A list that suddenly lost more than half its entries is more likely a broken upstream file
+// than a real change, so it's ignored unless you changed the sources yourself.
+function acceptBlocklist(next, previousCount, changedSources) {
+    if (!next || !next.length) return false;
+    if (changedSources || previousCount < 1000) return true;
+    return next.length >= previousCount * 0.5;
+}
+
 function normalizeDomain(value) {
     if (!value) return '';
     let domain = String(value).trim().toLowerCase();
@@ -76,6 +110,8 @@ module.exports = {
     BLOCKLIST_URL,
     BLOCKLIST_INTERVAL_MS,
     parseHosts,
+    parseDomainList,
+    acceptBlocklist,
     normalizeDomain,
     hostMatches,
     isExcluded

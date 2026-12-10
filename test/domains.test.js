@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseHosts, hostMatches, isExcluded, normalizeDomain } = require('../src/lib/domains');
+const { parseHosts, parseDomainList, acceptBlocklist, hostMatches, isExcluded, normalizeDomain } = require('../src/lib/domains');
 
 test('parseHosts keeps domains and drops comments and addresses', () => {
     const domains = parseHosts(`
@@ -41,4 +41,24 @@ test('siteKey groups subdomains under their registrable domain', () => {
     assert.equal(siteKey('example.com'), 'example.com');
     assert.equal(siteKey('shop.example.co.uk'), 'example.co.uk');
     assert.equal(siteKey(''), '');
+});
+
+test('parseDomainList takes plain lists and hosts files, and refuses web pages', () => {
+    assert.deepEqual(parseDomainList('# list\nadult.example\n0.0.0.0 other.example # note\n').domains, ['adult.example', 'other.example']);
+    assert.deepEqual(parseDomainList('127.0.0.1 a.example\n::1 b.example').domains, ['a.example', 'b.example']);
+    const html = parseDomainList('<!doctype html><html><body>see github.com and example.org</body></html>');
+    assert.deepEqual(html.domains, []);
+    assert.match(html.error, /web page/);
+    const prose = parseDomainList('This list blocks example.com and more\n||ads.example^');
+    assert.deepEqual(prose.domains, [], 'prose and adblock rules give nothing');
+    assert.match(prose.error, /No domains/);
+});
+
+test('acceptBlocklist ignores a list that shrank by more than half', () => {
+    const big = Array.from({ length: 2000 }, (_, i) => `d${i}.example`);
+    assert.equal(acceptBlocklist(big.slice(0, 900), 2000, false), false);
+    assert.equal(acceptBlocklist(big.slice(0, 1200), 2000, false), true);
+    assert.equal(acceptBlocklist(big.slice(0, 900), 2000, true), true, 'you changed the sources');
+    assert.equal(acceptBlocklist(big.slice(0, 10), 500, false), true, 'tiny previous list');
+    assert.equal(acceptBlocklist([], 0, true), false);
 });

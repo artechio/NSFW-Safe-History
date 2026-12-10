@@ -1,4 +1,4 @@
-const { parseHosts, hostMatches, isExcluded, siteKey, BLOCKLIST_URL, BLOCKLIST_INTERVAL_MS } = require('./lib/domains');
+const { parseHosts, parseDomainList, acceptBlocklist, hostMatches, isExcluded, siteKey, BLOCKLIST_URL, BLOCKLIST_INTERVAL_MS } = require('./lib/domains');
 const { SETTINGS_KEY, SNOOZE_MS, normalizeSettings, historyScanStart, normalizeCleanRange, blurSettingsChanged, needsContentScript } = require('./lib/settings');
 const { isNsfwPrediction } = require('./lib/scores');
 const { readDomains, writeDomains } = require('./lib/blocklistDb');
@@ -6,7 +6,7 @@ const { hostLooksLikeCaptcha, urlLooksLikeCaptcha } = require('./lib/captcha');
 const { LruCache } = require('./lib/lru');
 const { exportSettings, parseBackup } = require('./lib/backup');
 const { STATS_KEY, normalizeStats, addRemoved } = require('./lib/stats');
-const { searchQuery, buildLabelSet, queryLooksFiltered } = require('./lib/search');
+const { searchQuery, buildLabelSet, buildCustomLabelSet, keywordMatcher, queryLooksFiltered } = require('./lib/search');
 const { createLock, checkPasscode, attemptAllowed, UNLOCK_MS } = require('./lib/lock');
 
 const MAX_CONCURRENT = 2;
@@ -27,15 +27,40 @@ const CONTENT_ACTIONS = new Set(['GET_SITE_STATUS', 'CLASSIFY_URLS']);
 // panic always work; they only ever add protection.
 const LOCKED_ACTIONS = new Set(['UPDATE_SETTINGS', 'IMPORT_SETTINGS', 'EXPORT_SETTINGS', 'SET_SITE_FILTER', 'SET_SITE_BLUR', 'SET_SITE_BLUR_MODE', 'SNOOZE']);
 
+// storage.session holds short-lived state (sweep lists, unlock window, flagged tabs). A
+// browser without it gets an in-memory stand-in instead of a worker that fails to start.
+function memoryArea() {
+    const data = {};
+    return {
+        async get(keys) {
+            const list = keys == null ? Object.keys(data) : [].concat(keys);
+            const out = {};
+            for (const key of list) if (key in data) out[key] = data[key];
+            return out;
+        },
+        async set(items) {
+            Object.assign(data, items);
+        },
+        async remove(keys) {
+            for (const key of [].concat(keys)) delete data[key];
+        }
+    };
+}
+const sessionStore = (chrome.storage && chrome.storage.session) || memoryArea();
+
 let settingsCache = null;
 let settingsLoad = null;
 let domainSet = new Set();
 let customSet = new Set();
 let blurOffSet = new Set();
 let alwaysBlurSet = new Set();
-let blocklistLabels = new Set();
+// Built on first use: only search cleanup needs it, and it takes a moment on a big list.
+let blocklistLabels = null;
 let customLabels = new Set();
-const flaggedTabs = new Set();
+let keywordRegex = null;
+let blocklistDownload = null;
+// Tab id -> the site it was flagged on.
+const flaggedTabs = new Map();
 let blocklistReady = null;
 let blocklistLoaded = false;
 const pendingVisits = [];
@@ -105,7 +130,13 @@ function applySettings(settings) {
     customSet = new Set(settings.customDomains);
     blurOffSet = new Set(settings.blurDisabledSites);
     alwaysBlurSet = new Set(settings.alwaysBlurSites);
-    customLabels = buildLabelSet(settings.customDomains);
+    customLabels = buildCustomLabelSet(settings.customDomains);
+    keywordRegex = keywordMatcher(settings.searchKeywords);
+}
+
+function getBlocklistLabels() {
+    if (!blocklistLabels) blocklistLabels = buildLabelSet(domainSet);
+    return blocklistLabels;
 }
 
 function hostnameOf(url) {
@@ -165,8 +196,9 @@ function isFilteredSearch(url, settings) {
     const query = searchQuery(url);
     if (!query) return false;
     const domains = { has: domain => domainSet.has(domain) || customSet.has(domain) };
-    const labels = { has: label => blocklistLabels.has(label) || customLabels.has(label) };
-    return queryLooksFiltered(query, { domains, labels, keywords: settings.searchKeywords });
+    const siteLabels = getBlocklistLabels();
+    const labels = { has: label => siteLabels.has(label) || customLabels.has(label) };
+    return queryLooksFiltered(query, { domains, labels, keywords: keywordRegex });
 }
 
 function shouldCleanHistoryItem(item, settings) {
@@ -195,6 +227,8 @@ async function getCapabilities() {
         incognitoAllowed,
         shortcuts: Boolean(chrome.commands),
         contextMenus: Boolean(chrome.contextMenus),
+        // Blur and tab disguise need this; without it they can't run in pages.
+        pageScripts: Boolean(chrome.scripting && chrome.scripting.registerContentScripts),
         permissions: { downloads, browsingData }
     };
 }
@@ -211,7 +245,7 @@ async function pruneExcludedSites() {
 async function bumpDeleted(count, options = {}) {
     const amount = Number(count) || 0;
     if (options.isClear) {
-        await chrome.storage.session.set({ lastClearDeleted: amount, lastClearAt: Date.now() });
+        await sessionStore.set({ lastClearDeleted: amount, lastClearAt: Date.now() });
     }
     if (amount > 0) await recordRemoved(amount);
 }
@@ -250,58 +284,86 @@ function loadBundledBlocklist() {
         .then(parseHosts);
 }
 
-async function refreshBlocklist(force) {
-    const settings = await getSettings();
-    let domains = await readDomains();
+const MAX_BLOCKLIST_DOMAINS = 600000;
+const BLOCKLIST_FETCH_TIMEOUT_MS = 20000;
+// After a failed or ignored download, wait this long before trying again on its own.
+const BLOCKLIST_RETRY_MS = 6 * 60 * 60 * 1000;
+const MAX_EXTRA_LIST_BYTES = 15 * 1024 * 1024;
+const STATUS_KEY = 'blocklistStatus';
 
+function useDomains(domains) {
+    domainSet = new Set(domains);
+    blocklistLabels = null;
+}
+
+// The list on this device (or the bundled copy on first run). Never touches the network, so
+// filtering starts straight away after the browser or the service worker starts.
+async function loadLocalBlocklist() {
+    let domains = await readDomains();
     if (!domains.length) {
         domains = await loadBundledBlocklist();
         if (domains.length) await writeDomains(domains);
     }
-
-    const stale = Date.now() - settings.lastBlocklistUpdate > BLOCKLIST_INTERVAL_MS;
-    if (force || stale || !settings.lastBlocklistUpdate) {
-        try {
-            const fetched = await downloadBlocklists(settings.extraBlocklists);
-            if (fetched && acceptBlocklist(fetched, domains.length, await sourcesChanged(settings.extraBlocklists))) {
-                domains = fetched;
-                await writeDomains(domains);
-                await chrome.storage.local.set({ blocklistSources: settings.extraBlocklists });
-                await saveSettings({ lastBlocklistUpdate: Date.now() });
-            }
-        } catch (error) {
-            console.warn('Blocklist update failed', error);
-        }
-    }
-
-    domainSet = new Set(domains);
-    blocklistLabels = buildLabelSet(domains);
-    await pruneExcludedSites();
+    useDomains(domains);
     return domainSet.size;
 }
 
-const MAX_BLOCKLIST_DOMAINS = 600000;
+function fetchWithTimeout(url, options = {}) {
+    const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+        ? AbortSignal.timeout(BLOCKLIST_FETCH_TIMEOUT_MS)
+        : undefined;
+    return fetch(url, { ...options, signal });
+}
 
-// The main list plus any extra hosts-format lists you added. Returns null if the main list
-// can't be fetched, so a network hiccup never shrinks the list.
+async function fetchExtraList(url) {
+    const response = await fetchWithTimeout(url, { credentials: 'omit' });
+    if (!response.ok) throw new Error(`The server answered ${response.status}`);
+    const type = response.headers.get('content-type') || '';
+    if (/text\/html/i.test(type)) throw new Error('This is a web page, not a domain list. Use the raw file link.');
+    if (Number(response.headers.get('content-length')) > MAX_EXTRA_LIST_BYTES) throw new Error('The list is too large');
+    const text = await response.text();
+    if (text.length > MAX_EXTRA_LIST_BYTES) throw new Error('The list is too large');
+    const { domains, error } = parseDomainList(text);
+    if (error) throw new Error(error);
+    return domains;
+}
+
+// The main list plus any extra lists you added. Returns null if the main list can't be
+// fetched, so a network hiccup never shrinks the list. An extra list that fails keeps its
+// last good copy, and its error is shown in Settings.
 async function downloadBlocklists(extraUrls) {
-    const response = await fetch(BLOCKLIST_URL);
-    if (!response.ok) return null;
-    const combined = new Set(parseHosts(await response.text()));
-    if (!combined.size) return null;
+    const status = { main: { at: Date.now() }, extras: {} };
+    let combined;
+    try {
+        const response = await fetchWithTimeout(BLOCKLIST_URL);
+        if (!response.ok) throw new Error(`The server answered ${response.status}`);
+        combined = new Set(parseHosts(await response.text()));
+        if (!combined.size) throw new Error('The list was empty');
+        status.main.count = combined.size;
+    } catch (error) {
+        status.main.error = error.message || 'Download failed';
+        return { domains: null, status };
+    }
     for (const url of extraUrls || []) {
+        const key = `source:${url}`;
+        let domains;
+        const entry = { at: Date.now() };
         try {
-            const extra = await fetch(url, { credentials: 'omit' });
-            if (!extra.ok) continue;
-            for (const domain of parseHosts(await extra.text())) {
-                if (combined.size >= MAX_BLOCKLIST_DOMAINS) break;
-                combined.add(domain);
-            }
+            domains = await fetchExtraList(url);
+            await writeDomains(domains, key);
         } catch (error) {
-            console.warn(`Extra blocklist ${url} failed`, error);
+            entry.error = error.name === 'TimeoutError' ? 'Timed out' : (error.message || 'Download failed');
+            domains = await readDomains(key).catch(() => []);
+            entry.kept = domains.length;
+        }
+        entry.count = domains.length;
+        status.extras[url] = entry;
+        for (const domain of domains) {
+            if (combined.size >= MAX_BLOCKLIST_DOMAINS) break;
+            combined.add(domain);
         }
     }
-    return [...combined];
+    return { domains: [...combined], status };
 }
 
 async function sourcesChanged(extraUrls) {
@@ -309,25 +371,55 @@ async function sourcesChanged(extraUrls) {
     return JSON.stringify(stored.blocklistSources || []) !== JSON.stringify(extraUrls || []);
 }
 
-// A list that suddenly lost more than half its entries is more likely a broken upstream file
-// than a real change, so it's ignored unless you changed the sources yourself.
-function acceptBlocklist(next, previousCount, changedSources) {
-    if (!next.length) return false;
-    if (changedSources || previousCount < 1000) return true;
-    if (next.length < previousCount * 0.5) {
-        console.warn(`Blocklist update ignored: ${next.length} domains, down from ${previousCount}`);
-        return false;
-    }
-    return true;
+// Downloads a fresh list. Only one download runs at a time; a second caller shares it.
+// Without force, it runs only when the list is over a week old and the last try was more
+// than a few hours ago, so an offline phone doesn't download again on every wake-up.
+function updateBlocklist(force) {
+    if (blocklistDownload) return blocklistDownload;
+    blocklistDownload = (async () => {
+        const settings = await getSettings();
+        if (!force) {
+            const stale = !settings.lastBlocklistUpdate || Date.now() - settings.lastBlocklistUpdate > BLOCKLIST_INTERVAL_MS;
+            if (!stale) return { count: domainSet.size, skipped: true };
+            const { blocklistAttemptAt = 0 } = await chrome.storage.local.get('blocklistAttemptAt');
+            if (Date.now() - blocklistAttemptAt < BLOCKLIST_RETRY_MS) return { count: domainSet.size, skipped: true };
+        }
+        await chrome.storage.local.set({ blocklistAttemptAt: Date.now() });
+        const { domains, status } = await downloadBlocklists(settings.extraBlocklists);
+        let accepted = false;
+        if (domains && acceptBlocklist(domains, domainSet.size, await sourcesChanged(settings.extraBlocklists))) {
+            await writeDomains(domains);
+            useDomains(domains);
+            await chrome.storage.local.set({ blocklistSources: settings.extraBlocklists });
+            await saveSettings({ lastBlocklistUpdate: Date.now() });
+            accepted = true;
+        } else if (domains) {
+            status.main.error = 'Ignored: the new list was less than half the size of the current one';
+        }
+        await chrome.storage.local.set({ [STATUS_KEY]: status });
+        await pruneExcludedSites();
+        return { count: domainSet.size, accepted, status };
+    })().finally(() => {
+        blocklistDownload = null;
+    });
+    return blocklistDownload;
+}
+
+async function getBlocklistStatus() {
+    const stored = await chrome.storage.local.get(STATUS_KEY);
+    return { count: domainSet.size, status: stored[STATUS_KEY] || null };
 }
 
 function bootBlocklist() {
     if (!blocklistReady) {
-        blocklistReady = refreshBlocklist(false).catch(error => {
+        blocklistReady = loadLocalBlocklist().catch(error => {
             console.error('Blocklist load failed', error);
-            domainSet = new Set();
+            useDomains([]);
         }).then(async () => {
             blocklistLoaded = true;
+            // Fresh downloads happen in the background; filtering doesn't wait for them.
+            updateBlocklist(false).catch(error => console.warn('Blocklist update failed', error));
+            await pruneExcludedSites().catch(() => {});
             const queued = pendingVisits.splice(0);
             for (const item of queued) {
                 await handleVisit(item);
@@ -449,7 +541,9 @@ async function classifyForTab(urls, sender) {
     const list = [...new Set((urls || []).filter(url => typeof url === 'string' && (isWebUrl(url) || url.startsWith('data:image/'))))].slice(0, 12);
     const skip = () => ({ results: list.map(url => ({ url, nsfw: false })), skipped: true });
 
-    if (!settings.enabled || !settings.blurEnabled || isExcluded(hostname, settings.excludedSites) || isBlurDisabled(hostname)) {
+    // An exception to the adult-site list only stops filtering; the site is then checked like
+    // any ordinary one.
+    if (!settings.enabled || !settings.blurEnabled || isBlurDisabled(hostname)) {
         return skip();
     }
 
@@ -467,7 +561,7 @@ async function classifyForTab(urls, sender) {
         return { url, ...(await classifyCached(url, settings.nsfwThreshold)) };
     }));
     // Remembered for panic's "also close tabs with flagged media" option.
-    if (sender && sender.tab && results.some(result => result.nsfw)) flagTab(sender.tab.id);
+    if (sender && sender.tab && results.some(result => result.nsfw)) await flagTab(sender.tab.id, hostname);
     return { results };
 }
 
@@ -529,7 +623,9 @@ async function deleteAll(urls) {
     return deleted;
 }
 
-async function clearMatchingHistory(range) {
+// remember: false for panic and the shortcut, so they don't change the period picked in
+// the popup.
+async function clearMatchingHistory(range, { remember = true } = {}) {
     await bootBlocklist();
     const settings = await getSettings();
     const cleanRange = normalizeCleanRange(range || settings.lastCleanRange);
@@ -538,7 +634,7 @@ async function clearMatchingHistory(range) {
 
     await bumpDeleted(deleted, { isClear: true });
     await cleanDownloadList().catch(error => console.warn('Download cleanup failed', error));
-    if (cleanRange !== settings.lastCleanRange) {
+    if (remember && cleanRange !== settings.lastCleanRange) {
         await saveSettings({ lastCleanRange: cleanRange });
     }
 
@@ -597,36 +693,59 @@ async function setSiteBlur(hostname, enabled) {
 // Per-site blur: 'never', 'auto' (the normal rules) or 'always' (blur everything, like a
 // filtered site, without touching history).
 async function setSiteBlurMode(hostname, mode) {
-    const host = String(hostname || '').toLowerCase();
-    if (!host) throw new Error('No site');
+    const requested = String(hostname || '').toLowerCase().replace(/^www\./, '');
+    if (!requested) throw new Error('No site');
     if (!['never', 'auto', 'always'].includes(mode)) throw new Error('Unknown blur mode');
     const settings = await getSettings();
-    // Drop the host and any parent entry that covers it, so the chosen mode always wins.
-    const notCovering = site => !hostMatches(host, new Set([site]));
+    // "www." is dropped, so a choice made on www.example.com covers example.com and its
+    // subdomains, and doesn't touch other sites. Entries that cover this host or sit under it
+    // are replaced, so the chosen mode is the one that applies here.
+    const host = requested;
+    const covers = (outer, inner) => hostMatches(inner, new Set([outer]));
+    const notCovering = site => !covers(site, host) && !covers(host, site);
     const disabled = settings.blurDisabledSites.filter(notCovering);
     const always = settings.alwaysBlurSites.filter(notCovering);
     if (mode === 'never') disabled.push(host);
     if (mode === 'always') always.push(host);
     await saveSettings({ blurDisabledSites: disabled, alwaysBlurSites: always });
-    return getSiteStatus(host, host);
+    return getSiteStatus(requested, requested);
 }
 
 // ---- Tabs where the model flagged something (for panic) ----
 
-function flagTab(tabId) {
-    if (flaggedTabs.has(tabId)) return;
-    flaggedTabs.add(tabId);
-    chrome.storage.session.set({ flaggedTabs: [...flaggedTabs] }).catch(() => {});
-}
-
-function unflagTab(tabId) {
-    if (!flaggedTabs.delete(tabId)) return;
-    chrome.storage.session.set({ flaggedTabs: [...flaggedTabs] }).catch(() => {});
-}
-
-const flaggedLoad = chrome.storage.session.get('flaggedTabs')
-    .then(stored => (stored.flaggedTabs || []).forEach(id => flaggedTabs.add(id)))
+const flaggedLoad = sessionStore.get('flaggedTabs')
+    .then(stored => {
+        for (const entry of stored.flaggedTabs || []) {
+            // 2.4.0 stored bare tab ids.
+            if (Array.isArray(entry)) flaggedTabs.set(entry[0], entry[1] || '');
+            else flaggedTabs.set(entry, '');
+        }
+    })
     .catch(() => {});
+
+function saveFlagged() {
+    return sessionStore.set({ flaggedTabs: [...flaggedTabs] }).catch(() => {});
+}
+
+// Waits for the stored set first, so a worker that just woke up neither loses earlier flags
+// nor brings back one that was just cleared.
+async function flagTab(tabId, hostname) {
+    await flaggedLoad;
+    if (flaggedTabs.get(tabId) === hostname) return;
+    flaggedTabs.set(tabId, hostname || '');
+    await saveFlagged();
+}
+
+// newUrl: the tab's new address. A flag stays while the tab is on the same site (feeds
+// change the address without loading a new page); it's cleared when it moves to another site.
+async function unflagTab(tabId, newUrl) {
+    await flaggedLoad;
+    if (!flaggedTabs.has(tabId)) return;
+    const flaggedHost = flaggedTabs.get(tabId);
+    if (newUrl && flaggedHost && siteKey(hostnameOf(newUrl)) === siteKey(flaggedHost)) return;
+    flaggedTabs.delete(tabId);
+    await saveFlagged();
+}
 
 // ---- Passcode lock ----
 
@@ -636,7 +755,7 @@ async function readLock() {
 }
 
 async function unlockState() {
-    const stored = await chrome.storage.session.get('unlock');
+    const stored = await sessionStore.get('unlock');
     return stored.unlock || {};
 }
 
@@ -654,21 +773,30 @@ async function getLockState() {
     return { enabled: Boolean(lock), locked: Boolean(lock) && !unlocked, until: unlocked ? state.until : 0 };
 }
 
-async function unlock(passcode) {
+let unlockQueue = Promise.resolve();
+
+// One attempt at a time, so parallel messages can't get round the wait after 5 wrong tries.
+function unlock(passcode) {
+    const attempt = unlockQueue.then(() => tryUnlock(passcode));
+    unlockQueue = attempt.catch(() => {});
+    return attempt;
+}
+
+async function tryUnlock(passcode) {
     const lock = await readLock();
     if (!lock) return getLockState();
     const state = await unlockState();
     if (!attemptAllowed(state)) throw new Error('Too many tries. Wait 30 seconds.');
     if (!(await checkPasscode(lock, passcode))) {
-        await chrome.storage.session.set({ unlock: { failures: (state.failures || 0) + 1, lastFailure: Date.now() } });
+        await sessionStore.set({ unlock: { failures: (state.failures || 0) + 1, lastFailure: Date.now() } });
         throw new Error('Wrong passcode');
     }
-    await chrome.storage.session.set({ unlock: { until: Date.now() + UNLOCK_MS } });
+    await sessionStore.set({ unlock: { until: Date.now() + UNLOCK_MS } });
     return getLockState();
 }
 
 async function relock() {
-    await chrome.storage.session.remove('unlock');
+    await sessionStore.remove('unlock');
     return getLockState();
 }
 
@@ -676,11 +804,11 @@ async function setPasscode(passcode) {
     if (await isLocked()) throw new Error('Unlock first');
     if (!passcode) {
         await chrome.storage.local.remove('lock');
-        await chrome.storage.session.remove('unlock');
+        await sessionStore.remove('unlock');
         return getLockState();
     }
     await chrome.storage.local.set({ lock: await createLock(passcode) });
-    await chrome.storage.session.set({ unlock: { until: Date.now() + UNLOCK_MS } });
+    await sessionStore.set({ unlock: { until: Date.now() + UNLOCK_MS } });
     return getLockState();
 }
 
@@ -688,10 +816,10 @@ async function setPasscode(passcode) {
 
 function updateSweep(mutate) {
     sweepWrite = sweepWrite.then(async () => {
-        const stored = await chrome.storage.session.get(SWEEP_KEY);
+        const stored = await sessionStore.get(SWEEP_KEY);
         const map = stored[SWEEP_KEY] || {};
         const result = mutate(map);
-        await chrome.storage.session.set({ [SWEEP_KEY]: map });
+        await sessionStore.set({ [SWEEP_KEY]: map });
         return result;
     }).catch(error => {
         console.warn('Sweep state update failed', error);
@@ -787,8 +915,14 @@ async function panic() {
     const tabs = await chrome.tabs.query({});
     // A tab still loading has its destination in pendingUrl. Optionally, tabs where the model
     // flagged media on an ordinary site go too.
-    const targets = tabs.filter(tab => urlIsProtected(tab.pendingUrl || tab.url, settings)
-        || (settings.panicCloseFlagged && flaggedTabs.has(tab.id)));
+    const filtered = tabs.filter(tab => urlIsProtected(tab.pendingUrl || tab.url, settings));
+    // Flagged here means the model blurred something on an ordinary site, or the site is set
+    // to "All media".
+    const flagged = settings.panicCloseFlagged
+        ? tabs.filter(tab => !filtered.includes(tab)
+            && (flaggedTabs.has(tab.id) || isAlwaysBlurred(hostnameOf(tab.pendingUrl || tab.url))))
+        : [];
+    const targets = [...filtered, ...flagged];
     const byWindow = new Map();
     for (const tab of tabs) byWindow.set(tab.windowId, (byWindow.get(tab.windowId) || 0) + 1);
     const closingByWindow = new Map();
@@ -803,9 +937,18 @@ async function panic() {
         const audible = tabs.filter(tab => tab.audible && !targets.includes(tab));
         await Promise.all(audible.map(tab => chrome.tabs.update(tab.id, { muted: true }).catch(() => {})));
     }
-    for (const tab of targets) await rememberForSweep(tab.id, tab.pendingUrl || tab.url);
+    for (const tab of filtered) await rememberForSweep(tab.id, tab.pendingUrl || tab.url);
     if (targets.length) await chrome.tabs.remove(targets.map(tab => tab.id));
-    const deleted = await clearMatchingHistory('today');
+    // Flagged tabs are on ordinary sites: only the page itself leaves history. Their cookies
+    // and sign-in stay, whatever "clear site data" is set to.
+    let deleted = 0;
+    for (const tab of flagged) {
+        const url = tab.pendingUrl || tab.url;
+        if (!isWebUrl(url)) continue;
+        await chrome.history.deleteUrl({ url }).then(() => { deleted += 1; }).catch(() => {});
+    }
+    if (deleted) await bumpDeleted(deleted);
+    deleted += await clearMatchingHistory('today', { remember: false });
     return { closed: targets.length, deleted };
 }
 
@@ -818,6 +961,8 @@ async function injectIntoOpenTabs() {
     await Promise.all(tabs.map(async tab => {
         const target = { tabId: tab.id, allFrames: true };
         try {
+            // Removed first, so turning blur on and off again doesn't stack copies.
+            if (chrome.scripting.removeCSS) await chrome.scripting.removeCSS({ target, files: ['content.css'] }).catch(() => {});
             await chrome.scripting.insertCSS({ target, files: ['content.css'] });
             await chrome.scripting.executeScript({ target, files: ['contentScript.js'] });
         } catch (error) {
@@ -936,7 +1081,17 @@ async function toggleSiteBlur(url) {
 
 async function runCommand(command, tab) {
     const settings = await getSettings();
-    // Same as the popup: with the extension off, shortcuts and menu entries do nothing.
+    // Panic and cleaning only ever remove things, so they work even while the extension is
+    // off or paused, which is exactly when a filtered tab may be open.
+    if (command === 'clean-today') {
+        await clearMatchingHistory('today', { remember: false });
+        return;
+    }
+    if (command === 'panic') {
+        await panic();
+        return;
+    }
+    // Otherwise, with the extension off, shortcuts and menu entries do nothing.
     if (!settings.enabled) return;
     // A passcode also covers the shortcuts that lower protection.
     if (['toggle-blur', 'toggle-site-filter', 'toggle-site-blur'].includes(command) && await isLocked()) return;
@@ -954,13 +1109,6 @@ async function runCommand(command, tab) {
         if (target) await toggleSiteBlur(target.url);
         return;
     }
-    if (command === 'clean-today') {
-        await clearMatchingHistory('today');
-        return;
-    }
-    if (command === 'panic') {
-        await panic();
-    }
 }
 
 async function setupContextMenus() {
@@ -976,7 +1124,10 @@ async function setupContextMenus() {
         chrome.contextMenus.create({ id: 'toggle-site-filter', parentId: 'nsh-root', title: 'Filter or stop filtering this site', contexts, documentUrlPatterns });
         chrome.contextMenus.create({ id: 'toggle-site-blur', parentId: 'nsh-root', title: 'Turn blur on or off for this site', contexts, documentUrlPatterns });
         chrome.contextMenus.create({ id: 'panic', parentId: 'nsh-root', title: 'Panic: close filtered tabs', contexts, documentUrlPatterns });
-        chrome.contextMenus.create({ id: 'reblur', title: 'Blur this again', contexts: ['image', 'video'], documentUrlPatterns });
+        // Only useful while blur is on: it blurs that image or video now, flagged or not.
+        if (settings.enabled && settings.blurEnabled) {
+            chrome.contextMenus.create({ id: 'reblur', title: 'Blur this', contexts: ['image', 'video'], documentUrlPatterns });
+        }
     });
 }
 
@@ -1010,7 +1161,7 @@ async function getSiteStatus(frameHostname, tabHostname) {
 
 // What a content script needs to know about its page, and nothing more (no site lists).
 function pageStatus(status) {
-    const fields = ['enabled', 'blurEnabled', 'blurIntensity', 'blurUntilChecked', 'disguiseTabs', 'disguiseTitle', 'disguiseIcon', 'listed', 'alwaysBlur', 'inExcluded', 'blurDisabled', 'captchaFrame'];
+    const fields = ['enabled', 'blurEnabled', 'blurIntensity', 'blurUntilChecked', 'disguiseTabs', 'disguiseTitle', 'disguiseIcon', 'listed', 'alwaysBlur', 'inExcluded', 'blurDisabled', 'captchaFrame', 'aiBlur'];
     return Object.fromEntries(fields.map(key => [key, status[key]]));
 }
 
@@ -1096,7 +1247,9 @@ function handleMessage(message, sender, sendResponse) {
         case 'REPORT_URL':
             return respond(Promise.resolve({ url: reportUrl(message.hostname) }), sendResponse);
         case 'UPDATE_BLOCKLIST':
-            return respond(refreshBlocklist(true).then(count => ({ ok: true, count })), sendResponse, { ok: false });
+            return respond(bootBlocklist().then(() => updateBlocklist(true)).then(result => ({ ok: true, count: result.count, accepted: result.accepted, status: result.status })), sendResponse, { ok: false });
+        case 'GET_BLOCKLIST_STATUS':
+            return respond(bootBlocklist().then(getBlocklistStatus), sendResponse);
         default:
             return undefined;
     }
@@ -1120,12 +1273,16 @@ chrome.history.onVisited.addListener(item => {
 });
 
 // The service worker restarts often; recreating the alarm each time would keep pushing it back.
-chrome.alarms.get('updateBlocklist').then(alarm => {
-    if (!alarm) chrome.alarms.create('updateBlocklist', { periodInMinutes: 7 * 24 * 60 });
+// A daily check; updateBlocklist itself decides whether the list is old enough to download.
+// (Up to 2.4.0 this was a weekly 'updateBlocklist' alarm that always downloaded.)
+chrome.alarms.clear('updateBlocklist').catch(() => {});
+chrome.alarms.get('checkBlocklist').then(alarm => {
+    if (!alarm) chrome.alarms.create('checkBlocklist', { periodInMinutes: 24 * 60 });
 }).catch(error => console.warn('Alarm setup failed', error));
 chrome.alarms.onAlarm.addListener(alarm => {
-    if (alarm.name === 'updateBlocklist') {
-        refreshBlocklist(true).catch(error => console.warn('Scheduled blocklist update failed', error));
+    if (alarm.name === 'checkBlocklist') {
+        // Weekly, with the same staleness and retry rules as at start-up.
+        bootBlocklist().then(() => updateBlocklist(false)).catch(error => console.warn('Scheduled blocklist update failed', error));
     }
     if (alarm.name === 'resume') {
         resumeIfDue().catch(error => console.warn('Resume failed', error));
@@ -1149,11 +1306,12 @@ chrome.storage.onChanged.addListener((changes, area) => {
     getSettings()
         .then(async () => {
             await refreshAllBadges();
-            if (!oldValue || !newValue || oldValue.showContextMenu !== newValue.showContextMenu) await setupContextMenus();
+            if (!oldValue || !newValue || ['showContextMenu', 'enabled', 'blurEnabled'].some(key => oldValue[key] !== newValue[key])) await setupContextMenus();
             if (needsContentScript(oldValue) !== needsContentScript(newValue)) await syncContentScripts();
             await notifyTabs(blurSettingsChanged(oldValue, newValue));
             if (oldValue && newValue && JSON.stringify(oldValue.extraBlocklists) !== JSON.stringify(newValue.extraBlocklists)) {
-                await refreshBlocklist(true);
+                await bootBlocklist();
+                await updateBlocklist(true);
             }
         })
         .catch(error => console.warn('Settings reload failed', error));
@@ -1174,7 +1332,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (!changeInfo.url && changeInfo.status !== 'loading') return;
     updateBadge(tabId, tab.url).catch(() => {});
     if (!changeInfo.url) return;
-    unflagTab(tabId);
+    unflagTab(tabId, changeInfo.url).catch(() => {});
     (async () => {
         await bootBlocklist();
         const settings = await getSettings();
@@ -1189,7 +1347,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 chrome.tabs.onRemoved.addListener(tabId => {
-    unflagTab(tabId);
+    unflagTab(tabId).catch(() => {});
     takeSweep(tabId)
         .then(urls => sweepUrls(urls, { closed: true }))
         .catch(error => console.warn('Sweep on close failed', error));
@@ -1227,6 +1385,13 @@ chrome.permissions.onAdded.addListener(added => {
 
 chrome.permissions.onRemoved.addListener(() => {
     enforcePermissions().catch(error => console.warn('Permission check failed', error));
+});
+
+// Not every start-up fires another event, so the pause timer and page script are checked here.
+chrome.runtime.onStartup.addListener(() => {
+    resumeIfDue().catch(error => console.warn('Resume failed', error));
+    syncContentScripts().catch(error => console.warn('Page script sync failed', error));
+    bootBlocklist();
 });
 
 chrome.runtime.onInstalled.addListener(() => {
