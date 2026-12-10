@@ -58,9 +58,9 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 - **To peek:** press and hold; it's blurred again when you let go.
 - **To blur it again:** Alt+click it, or right-click → *Blur this again*.
 - **Blur until checked** (optional): on other sites, media stays blurred until the model clears it, so nothing flashes first.
-- **Blur on this site — Never / Auto / Always:** set in the popup (or with lists in Settings). *Always* blurs every image and video on that site without filtering its history; *Never* turns blur off there while history filtering still applies.
+- **Blur on this site — Off / Detected / All media:** set in the popup (or with lists in Settings). *Detected* blurs only what the model flags; *All media* blurs every image and video on that site without filtering its history; *Off* turns blur off there while history filtering still applies.
 - **Wrong blur?** The popup's "Report it" link opens a GitHub issue with only the hostname filled in.
-- **CSS background images:** large ones are blurred on filtered and always-blur sites; on other sites they aren't checked.
+- **CSS background images:** large ones are blurred on filtered and *All media* sites; on other sites they aren't checked.
 - **Not checked:** `<canvas>` drawings and media inside closed shadow roots.
 
 | Blur off | Blur on (filtered site) |

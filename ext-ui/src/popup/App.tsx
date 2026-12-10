@@ -395,22 +395,26 @@ export function PopupApp() {
                   disabled={loading}
                   aria-label="Blur on this site"
                 >
-                  <ToggleGroupItem value="never" className="w-full" title="Never blur this site">
-                    Never
+                  <ToggleGroupItem
+                    value="never"
+                    className="w-full"
+                    title="Don’t blur anything on this site"
+                  >
+                    Off
                   </ToggleGroupItem>
                   <ToggleGroupItem
                     value="auto"
                     className="w-full"
-                    title="Blur what the on-device check finds"
+                    title="Blur only what the on-device check flags as adult"
                   >
-                    Auto
+                    Detected
                   </ToggleGroupItem>
                   <ToggleGroupItem
                     value="always"
                     className="w-full"
-                    title="Blur all images and videos"
+                    title="Blur every image and video on this site"
                   >
-                    Always
+                    All media
                   </ToggleGroupItem>
                 </ToggleGroup>
               </div>

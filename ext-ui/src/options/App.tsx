@@ -849,7 +849,7 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>Always blur on these sites</CardTitle>
+            <CardTitle>Blur all media on these sites</CardTitle>
             <CardDescription>
               Every image and video on these sites starts blurred, as on filtered sites. History
               isn’t affected. Enter one hostname per line.

@@ -371,7 +371,7 @@ test('panic closes filtered tabs and keeps the others', async () => {
     await ext.close();
 });
 
-test('"Always blur" blurs every image on an ordinary site until set back to Auto', async () => {
+test('"All media" blurs every image on an ordinary site until set back to "Detected"', async () => {
     const ext = await extensionPage();
     let status = await send(ext, { action: 'SET_SITE_BLUR_MODE', hostname: PLAIN, mode: 'always' });
     assert.equal(status.alwaysBlur, true);
