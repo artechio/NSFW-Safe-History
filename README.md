@@ -79,7 +79,7 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 - **Toolbar badge:** a small dot shows that the current tab is filtered, without naming why. `OFF` shows while the extension is paused. You can hide the dot and the counts.
 - **Clean-up on close:** when a filtered tab closes or moves on, its visits are removed again. You can also clear that site's cache, or everything including sign-in.
 - **Panic:** closes all filtered tabs and removes matching visits from the last 24 hours. A window that would close gets a blank tab, or a page you choose. It can also close tabs where something was blurred, mute tabs playing sound, and always switch to your safe page. It works even while the extension is paused.
-- **Search cleanup** (optional): searches naming a filtered site, or containing words you choose, are removed from history on the major search engines and in YouTube and Reddit searches. A preview shows what would go before you turn it on, and can remove older matching searches at once. Keywords work in any language, including Persian and Arabic spellings.
+- **Search cleanup** (optional): searches naming a filtered site, or containing words you choose, are removed from history on the major search engines and in YouTube and Reddit searches. A preview shows what would go before you turn it on, and can remove older matching searches at once. Keywords work in any language, including Persian and Arabic spellings; end one with * to match any ending.
 - **Right-click menu:** filter this site, turn blur off for this site, or panic. You can hide it in Settings.
 
 ### Privacy options

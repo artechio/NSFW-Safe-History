@@ -57,7 +57,7 @@ test('full domains on the list count; hyphenated site names count', () => {
 });
 
 // A few hundred everyday searches, including words that are also parts of listed domains.
-const ORDINARY = `wordpress themes|github actions|camera reviews|german lessons|tumblr dark mode|facebook login
+const ORDINARY = `e621 side effects|huggingface modelhub|iafd conference|xcafe menu|درمان سکسکه|wordpress themes|github actions|camera reviews|german lessons|tumblr dark mode|facebook login
 tiktok trends|private browsing|online shopping|angela merkel|granny square crochet|area51 news|brunette hair
 boyfriend gift|hamster cage|essex weather|password reset|big boss|amateur radio|videos of cats|leaked trailer
 mature trees|teen vogue|gay pride parade|strip steak|weather today|naked mole rat|the naked gun
@@ -97,7 +97,7 @@ test('ordinary searches survive the real bundled list', () => {
 
 const ADULT = `pornhub|pornhub premium|xnxx|xvideos app|spankbang alternative|chaturbate login|brazzers|xhamster.com
 redtube premium|onlyfans leaks|fansly free|redgifs|stripchat tokens|bongacams|livejasmin|manyvids
-nhentai 177013|rule34 overwatch|e621|hanime|missav|javlibrary|literotica stories|eporner|youjizz
+nhentai 177013|rule34 overwatch|hanime|missav|javlibrary|literotica stories|eporner|youjizz
 myfreecams|camsoda|realitykings|naughtyamerica|bangbros|8muses comics|f95zone games|gelbooru|thothub
 fapello|erome albums|beeg videos|tube8|porntrex|hqporner|txxx|adultfriendfinder|metart|imagefap`;
 
@@ -115,6 +115,9 @@ test('keywords: whole words in Latin, inside words for scripts without spaces', 
     assert.equal(queryLooksFiltered('ดูหนังโป๊ฟรี', { keywords: normalizeKeywords(['หนังโป๊']) }), true);
     assert.equal(queryLooksFiltered('エロ動画', { keywords: normalizeKeywords(['エロ']) }), true);
     assert.equal(queryLooksFiltered('a+b (c)', { keywords: ['(c)'] }), true, 'special characters are escaped');
+    assert.equal(queryLooksFiltered('야동을 보다', { keywords: normalizeKeywords(['야동']) }), true, 'Korean 2-syllable word with a particle');
+    assert.equal(queryLooksFiltered('pornstar list', { keywords: normalizeKeywords(['porn*']) }), true, 'trailing * matches any ending');
+    assert.equal(queryLooksFiltered('pornstar list', { keywords: normalizeKeywords(['porn']) }), false);
 });
 
 test('keywords: Persian and Arabic letters, prefixes and endings', () => {
@@ -126,12 +129,20 @@ test('keywords: Persian and Arabic letters, prefixes and endings', () => {
     assert.equal(queryLooksFiltered('ﺳﻜﺲ', { keywords: words }), true, 'presentation forms');
     assert.equal(queryLooksFiltered('دانشگاه تهران', { keywords: words }), false);
     assert.equal(queryLooksFiltered('ميهن', { keywords: normalizeKeywords(['میهن']) }), true, 'Arabic yeh');
-    assert.equal(queryLooksFiltered('порнофильмы онлайн', { keywords: normalizeKeywords(['порно']) }), true);
+    assert.equal(queryLooksFiltered('порнофильмы онлайн', { keywords: normalizeKeywords(['порно']) }), false, 'long endings need *');
+    assert.equal(queryLooksFiltered('порнофильмы онлайн', { keywords: normalizeKeywords(['порно*']) }), true);
+    assert.equal(queryLooksFiltered('секса', { keywords: normalizeKeywords(['секс']) }), true, 'a short Russian ending');
+    assert.equal(queryLooksFiltered('секстант', { keywords: normalizeKeywords(['секс']) }), false);
+    assert.equal(queryLooksFiltered('который час', { keywords: normalizeKeywords(['кот']) }), false);
+    assert.equal(queryLooksFiltered('درمان سکسکه', { keywords: words }), false, 'hiccup is not a match');
+    assert.equal(queryLooksFiltered('سكسونيا', { keywords: normalizeKeywords(['سكس']) }), false, 'Saxony is not a match');
+    for (const query of ['والسكس', 'بالسكس', 'للسكس', 'فالسکس'])
+        assert.equal(queryLooksFiltered(query, { keywords: words }), true, `Arabic prefix: ${query}`);
     assert.equal(queryLooksFiltered('café  au lait', { keywords: normalizeKeywords(['café au lait']) }), true, 'NFC and spaces');
 });
 
 test('normalizeKeywords keeps 2-character words only where they make sense, and reports the rest', () => {
     assert.deepEqual(normalizeKeywords([' Foo ', 'foo', 'ab', 'Bar  Baz', '色情']), ['foo', 'bar baz', '色情']);
-    assert.deepEqual(rejectedKeywords(['ab', 'ok word', '色', '']), ['ab', '色']);
+    assert.deepEqual(rejectedKeywords(['ab', 'ok word', '色', '', 'ab*', '야동']), ['ab', '色', 'ab*']);
     assert.equal(normalizeText('ﻙ ي ى ة'), 'ک ی ی ه');
 });
