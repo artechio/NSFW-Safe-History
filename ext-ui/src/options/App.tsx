@@ -1202,10 +1202,10 @@ export function OptionsApp() {
               <FieldDescription>
                 A search is removed when it names a filtered site or contains one of these words.
                 Words match whole, with the usual endings; end one with * to match any ending (porn*
-                finds pornstar). In Chinese, Japanese and Thai a word is found anywhere, even inside
-                a longer word. Works on Google, Bing, DuckDuckGo, Yahoo, Yandex, Ecosia, Brave,
-                Startpage, Baidu, Qwant, Kagi and Naver, and in YouTube and Reddit searches. Words
-                are stored only on this device.
+                finds pornstar). In Chinese, Japanese, Korean and Thai a word is found anywhere,
+                even inside a longer word. Works on Google, Bing, DuckDuckGo, Yahoo, Yandex, Ecosia,
+                Brave, Startpage, Baidu, Qwant, Kagi and Naver, and in YouTube and Reddit searches.
+                Words are stored only on this device.
               </FieldDescription>
               <Button
                 variant="outline"

@@ -181,7 +181,17 @@ function isBlurred(element) {
     return strictMode() && element.dataset.nsfwChecked !== '1';
 }
 
+// Media blurred by hand ("Blur this") on a site set to Off stays blurred while blur is on.
+function keptByHand(element) {
+    return element.dataset.nsfwManual === '1' && blurSwitchOn();
+}
+
+function clearUnlessKept(element) {
+    if (!keptByHand(element)) clearBlur(element);
+}
+
 function reveal(element) {
+    delete element.dataset.nsfwManual;
     element.dataset.nsfwRevealed = '1';
     clearBlur(element);
 }
@@ -196,6 +206,8 @@ function reblur(element) {
     if (blurSwitchOn() && !(siteWideBlur() && element.getRootNode() === document)) {
         element.classList.remove('nsfw-blur');
         applyBlur(element);
+        // Blurred by hand where blur is otherwise off: kept through settings changes.
+        if (!filteringActive()) element.dataset.nsfwManual = '1';
     }
 }
 
@@ -747,7 +759,7 @@ function syncAppearance() {
     root.classList.toggle('nsfw-strict', strictMode());
     syncBackgroundWatcher();
     if (!filteringActive()) {
-        forEachMedia(clearBlur);
+        forEachMedia(clearUnlessKept);
     }
     syncDisguise();
 }
@@ -790,7 +802,7 @@ function rescan() {
         observer.unobserve(element);
         delete element.dataset.nsfwWatch;
         delete element.dataset.nsfwChecked;
-        clearBlur(element);
+        clearUnlessKept(element);
     });
     decided.clear();
     queued.clear();

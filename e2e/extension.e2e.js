@@ -944,6 +944,11 @@ test('"Blur this" on a site set to Off: one click reveals it, Alt+click blurs it
     assert.equal(await filterValue(tab, '#photo'), 'none', 'one click reveals it');
     await tab.click('#photo', { modifiers: ['Alt'] });
     assert.match(await filterValue(tab, '#photo'), /blur/, 'Alt+click blurs it again');
+    // A settings change elsewhere doesn't undo it.
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurIntensity: 22 } });
+    await tab.waitForTimeout(600);
+    assert.match(await filterValue(tab, '#photo'), /blur/, 'still blurred after a settings change');
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurIntensity: 16 } });
     await send(ext, { action: 'SET_SITE_BLUR_MODE', hostname: host, mode: 'auto' });
     await tab.close();
     await ext.close();
@@ -988,5 +993,53 @@ test('while locked, "Remove these now" uses only the saved words', async () => {
     await send(ext, { action: 'UNLOCK', passcode: 'abcd' });
     await send(ext, { action: 'SET_PASSCODE', passcode: '' });
     await tab.close();
+    await ext.close();
+});
+
+// ---- 2.5.3 ----
+
+test('an exception for a www.-only list entry survives a restart, and other exceptions survive the toggle', async () => {
+    const ext = await extensionPage();
+    const listed = await worker.evaluate(async () => {
+        const text = await (await fetch(chrome.runtime.getURL('assets/blocklist.txt'))).text();
+        const rows = new Set(text.split('\n').map(row => row.trim()));
+        return [...rows].filter(row => /^www\.[a-z0-9-]+\.com$/.test(row) && !rows.has(row.slice(4)))[1];
+    });
+    let status = await send(ext, { action: 'SET_SITE_FILTER', hostname: listed, enabled: false });
+    assert.equal(status.filterActive, false);
+    // Exceptions are tidied after every list update, as at start-up.
+    await send(ext, { action: 'UPDATE_BLOCKLIST' });
+    status = await send(ext, { action: 'GET_SITE_STATUS', hostname: listed });
+    assert.equal(status.filterActive, false, 'the exception was kept');
+
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: ['bigsite.example.org'], excludedSites: ['blog.bigsite.example.org', 'www.bigsite.example.org'] } });
+    await send(ext, { action: 'SET_SITE_FILTER', hostname: 'bigsite.example.org', enabled: true });
+    const settings = await send(ext, { action: 'GET_SETTINGS' });
+    assert.deepEqual(settings.excludedSites.filter(site => site.includes('bigsite')), ['blog.bigsite.example.org'], 'only the www. exception goes');
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: [], excludedSites: [] } });
+    await ext.close();
+});
+
+test('upgrading from 2.5.0 with a large extra list: the real list is accepted, and the extra domains don\'t stick', async () => {
+    const ext = await extensionPage();
+    // 2.5.0's state: a combined list (main plus a big extra source), no main copy, no count.
+    await ext.evaluate(async () => {
+        const extra = Array.from({ length: 200000 }, (_, index) => `extra${index}.example.biz`);
+        const db = await new Promise((resolve, reject) => {
+            const request = indexedDB.open('nsfw-safe-history', 1);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+        const store = name => db.transaction('blocklist', 'readwrite').objectStore('blocklist');
+        const main = await new Promise(resolve => { const r = store().get('main'); r.onsuccess = () => resolve(r.result || []); });
+        await new Promise(resolve => { const tx = db.transaction('blocklist', 'readwrite'); const s = tx.objectStore('blocklist'); s.put([...main, ...extra], 'domains'); s.put(extra, 'source:https://old.example.com/big.txt'); s.delete('main'); tx.oncomplete = resolve; });
+        db.close();
+    });
+    await worker.evaluate(() => chrome.storage.local.remove('blocklistMainCount'));
+    const result = await send(ext, { action: 'UPDATE_BLOCKLIST' });
+    assert.ok(!result.status.main.error, result.status.main.error);
+    assert.ok(result.status.main.fresh);
+    const explained = await send(ext, { action: 'EXPLAIN_SITE', hostname: 'extra5.example.biz' });
+    assert.equal(explained.filtered, false, 'the removed source left no domains behind');
     await ext.close();
 });

@@ -240,7 +240,9 @@ async function pruneExcludedSites() {
     const settings = await getSettings();
     if (!settings.excludedSites.length || !domainSet.size) return settings;
     // An exception only means something under a listed domain (the blocklist or one you added).
-    const pruned = settings.excludedSites.filter(site => isListed(site));
+    // The adult list has some sites only with www. (www.example.com); the popup saves the
+    // exception without it, which still counts.
+    const pruned = settings.excludedSites.filter(site => isListed(site) || isListed(`www.${site}`));
     if (pruned.length === settings.excludedSites.length) return settings;
     return saveSettings({ excludedSites: pruned });
 }
@@ -337,9 +339,34 @@ const SOURCE_PREFIX = 'source:';
 // combined list) that one, or else the copy that came with the extension.
 async function lastGoodMain() {
     let main = await readDomains(MAIN_KEY).catch(() => []);
-    if (!main.length) main = await readDomains().catch(() => []);
+    if (!main.length) main = await combinedWithoutSources();
     if (!main.length) main = await loadBundledBlocklist();
     return main;
+}
+
+// 2.5.0's combined list without the domains that came from extra sources, so a source you
+// remove later doesn't stay in the list for good.
+async function combinedWithoutSources() {
+    const combined = await readDomains().catch(() => []);
+    if (!combined.length) return [];
+    const keys = await listKeys().catch(() => []);
+    const fromSources = new Set();
+    for (const key of keys) {
+        if (typeof key !== 'string' || !key.startsWith(SOURCE_PREFIX)) continue;
+        for (const domain of await readDomains(key).catch(() => [])) fromSources.add(domain);
+    }
+    return fromSources.size ? combined.filter(domain => !fromSources.has(domain)) : combined;
+}
+
+// What a fresh main list is compared with: the last one downloaded, or before the first
+// download (a new install, or an upgrade from 2.5.0) the copy that came with the extension.
+// Never the combined list, which can be far bigger when extra lists are large.
+async function previousMainCount() {
+    const { blocklistMainCount = 0 } = await chrome.storage.local.get('blocklistMainCount');
+    if (blocklistMainCount) return blocklistMainCount;
+    const saved = await readDomains(MAIN_KEY).catch(() => []);
+    if (saved.length) return saved.length;
+    return (await loadBundledBlocklist()).length;
 }
 
 // GitHub first, then the mirror. A copy less than half the size of the last good one is
@@ -371,12 +398,8 @@ async function fetchMainList(previousCount) {
 async function downloadBlocklists(extraUrls, { refreshExtras = true } = {}) {
     const status = { main: { at: Date.now() }, extras: {} };
     let main;
-    let previous = null;
     try {
-        const { blocklistMainCount = 0 } = await chrome.storage.local.get('blocklistMainCount');
-        // Before the first download in 2.5.1+, compare with the list already on the device.
-        if (!blocklistMainCount) previous = await lastGoodMain();
-        main = await fetchMainList(blocklistMainCount || previous.length);
+        main = await fetchMainList(await previousMainCount());
         await writeDomains(main, MAIN_KEY);
         await chrome.storage.local.set({ blocklistMainCount: main.length });
         status.main.fresh = true;
@@ -384,7 +407,7 @@ async function downloadBlocklists(extraUrls, { refreshExtras = true } = {}) {
         status.main.error = error.name === 'TimeoutError' ? 'Timed out' : (error.message || 'Download failed');
     }
     if (!main) {
-        main = previous || await lastGoodMain();
+        main = await lastGoodMain();
         if (!main.length) return { domains: null, status };
         status.main.kept = main.length;
     }
@@ -445,7 +468,7 @@ function updateBlocklist(force) {
         return blocklistDownload.then(async result => {
             const settings = await getSettings();
             // "Update now" that joined an automatic check which decided to skip still downloads.
-            if (force && result && result.skipped) return updateBlocklist(true);
+            if (force && result && (result.skipped || !result.refreshedExtras)) return updateBlocklist(true);
             return sameList(settings.extraBlocklists, result && result.sources) ? result : updateBlocklist(true);
         });
     }
@@ -482,7 +505,7 @@ function updateBlocklist(force) {
         await chrome.storage.local.set({ [STATUS_KEY]: status });
         await pruneSavedSources(sources);
         await pruneExcludedSites();
-        return { count: domainSet.size, accepted, status, sources };
+        return { count: domainSet.size, accepted, status, sources, refreshedExtras: refreshExtras };
     })().finally(() => {
         blocklistDownload = null;
     });
@@ -752,9 +775,8 @@ async function setSiteFilter(hostname, enabled) {
     const forms = new Set([real, bare, `www.${bare}`]);
     const settings = await getSettings();
     const included = new Set(settings.customDomains);
-    const bareSet = new Set([bare]);
     // An entry that covers this site (itself or a parent), or one for www. under it.
-    const touches = site => hostMatches(real, new Set([site])) || hostMatches(site, bareSet);
+    const touches = site => hostMatches(real, new Set([site])) || site === `www.${bare}`;
     let excluded = new Set(settings.excludedSites);
 
     if (enabled) {
@@ -826,14 +848,34 @@ function saveFlagged() {
 // nor brings back one that was just cleared.
 // The pages each tab showed on its current site, kept in memory only, so a tab flagged on its
 // third page still has the first two removed by panic. Forgotten when the tab changes site.
+// Kept in session storage too, so a service worker that sleeps between pages doesn't forget.
 const recentPages = new Map();
+const recentLoad = sessionStore.get('recentPages')
+    .then(stored => {
+        for (const [tabId, entry] of stored.recentPages || []) if (!recentPages.has(tabId)) recentPages.set(tabId, entry);
+    })
+    .catch(() => {});
+let recentWrite = Promise.resolve();
 
-function notePage(tabId, url) {
+function saveRecent() {
+    recentWrite = recentWrite.then(() => sessionStore.set({ recentPages: [...recentPages.entries()] })).catch(() => {});
+    return recentWrite;
+}
+
+async function notePage(tabId, url) {
     if (!isWebUrl(url)) return;
+    await recentLoad;
     const site = siteKey(hostnameOf(url));
     const entry = recentPages.get(tabId);
     if (!entry || entry.site !== site) recentPages.set(tabId, { site, urls: [url] });
-    else if (!entry.urls.includes(url)) entry.urls = [...entry.urls, url].slice(-MAX_FLAGGED_URLS);
+    else if (entry.urls.includes(url)) return;
+    else entry.urls = [...entry.urls, url].slice(-MAX_FLAGGED_URLS);
+    await saveRecent();
+}
+
+async function forgetRecent(tabId) {
+    await recentLoad;
+    if (recentPages.delete(tabId)) await saveRecent();
 }
 
 async function flagTab(tabId, hostname, pageUrl) {
@@ -843,6 +885,7 @@ async function flagTab(tabId, hostname, pageUrl) {
     const sameSite = entry && siteKey(entry.host) === siteKey(hostname);
     if (sameSite && (!pageUrl || entry.urls.includes(pageUrl))) return;
     const next = sameSite ? entry : { host: hostname || '', urls: [] };
+    await recentLoad;
     const recent = recentPages.get(tabId);
     if (!sameSite && recent && recent.site === siteKey(hostname)) next.urls = [...recent.urls];
     if (isWebUrl(pageUrl) && !next.urls.includes(pageUrl)) next.urls = [...next.urls, pageUrl].slice(-MAX_FLAGGED_URLS);
@@ -1599,11 +1642,16 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (!changeInfo.url && changeInfo.status !== 'loading') return;
     updateBadge(tabId, tab.url).catch(() => {});
     if (!changeInfo.url) return;
-    notePage(tabId, changeInfo.url);
-    unflagTab(tabId, changeInfo.url).catch(() => {});
-    // "All media" sites aren't checked by the model, so they're flagged here for panic.
-    const host = hostnameOf(changeInfo.url);
-    if (isWebUrl(changeInfo.url) && isAlwaysBlurred(host)) flagTab(tabId, host, changeInfo.url).catch(() => {});
+    const url = changeInfo.url;
+    (async () => {
+        await notePage(tabId, url);
+        await unflagTab(tabId, url);
+        // "All media" sites aren't checked by the model, so they're flagged here for panic.
+        // Settings are loaded first: this event may be what woke the service worker.
+        await getSettings();
+        const host = hostnameOf(url);
+        if (isWebUrl(url) && isAlwaysBlurred(host)) await flagTab(tabId, host, url);
+    })().catch(() => {});
     (async () => {
         await bootBlocklist();
         const settings = await getSettings();
@@ -1618,7 +1666,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 chrome.tabs.onRemoved.addListener(tabId => {
-    recentPages.delete(tabId);
+    forgetRecent(tabId).catch(() => {});
     unflagTab(tabId).catch(() => {});
     takeSweep(tabId)
         .then(urls => sweepUrls(urls, { closed: true }))
@@ -1667,8 +1715,19 @@ chrome.runtime.onStartup.addListener(() => {
     bootBlocklist();
 });
 
-chrome.runtime.onInstalled.addListener(() => {
+// 2.5.2 made Persian, Arabic, Russian and Hebrew keywords match only with the usual endings.
+// Words saved in 2.5.1 or 2.5.2 get a * so they keep matching what they matched before.
+async function migrateKeywords(previousVersion) {
+    if (!['2.5.1', '2.5.2'].includes(previousVersion)) return;
+    const settings = await getSettings();
+    const affix = /[\p{Script=Arabic}\p{Script=Cyrillic}\p{Script=Hebrew}]/u;
+    const next = settings.searchKeywords.map(word => (affix.test(word) && !word.endsWith('*') ? `${word}*` : word));
+    if (next.some((word, index) => word !== settings.searchKeywords[index])) await saveSettings({ searchKeywords: next });
+}
+
+chrome.runtime.onInstalled.addListener(details => {
     saveSettings({})
+        .then(() => details && details.reason === 'update' ? migrateKeywords(details.previousVersion) : null)
         .then(() => enforcePermissions())
         .catch(error => console.warn('Settings init failed', error));
     setupContextMenus().catch(error => console.warn('Menu setup failed', error));

@@ -2,6 +2,21 @@
 
 All notable changes to NSFW Safe History are documented here.
 
+## [2.5.3] — 2026-12-10
+
+### Fixed
+- **Turning the filter off for a site the adult list has only with `www.` was undone** the next time the extension restarted or updated the list. The exception is now kept
+- **Turning the filter on for a site removed every exception under it** (such as `blog.example.com`), not just the `www.` one (since 2.5.2)
+- **Upgrading from 2.5.0 with large extra lists:** the real adult-site list was rejected as “too small” on every download, because it was compared with the old combined list. It's now compared with the last main list, or the copy that came with the extension. Domains from extra sources you've removed no longer stay in the list
+- *All media* tabs are flagged for panic even when the extension was asleep between pages, and the pages a tab showed are remembered across restarts of the extension (for the browser session only)
+- **Keywords saved in 2.5.1 or 2.5.2** in Persian, Arabic, Russian or Hebrew get a `*`, so they keep matching what they matched before 2.5.2 (“порно” → “порно*”)
+- “سکس” no longer removes “کسکس” (couscous)
+- Korean words are found anywhere, also inside compounds (“무료야동”)
+- Combining marks count as part of a word (Hindi and other Indic scripts)
+- `porn*` and `porn**` are one keyword, and a long keyword keeps its `*`
+- “Update now” during an automatic check also refreshes the extra lists
+- On a site set to Off, media you blurred with “Blur this” stays blurred when settings change
+
 ## [2.5.2] — 2026-12-10
 
 ### Fixed
