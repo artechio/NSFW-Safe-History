@@ -54,6 +54,9 @@ const PAGES = {
         <img id="calm" src="/img/big.png?strict" width="300" height="300">
         <img id="flagC" src="https://cdn.example.com/img/e2e-nsfw-c.png" width="300" height="300">
         <img id="icon" src="/img/tiny.png?strict" width="24" height="24">`),
+    '/backgrounds.html': page(`
+        <div id="hero" style="width:300px;height:300px;background-image:url(/img/big.png?bg)"></div>
+        <div id="badge" style="width:40px;height:40px;background-image:url(/img/tiny.png?bg)"></div>`),
     '/plain.html': page(`
         <img id="photo" src="/img/big.png" width="300" height="300">
         <img id="icon" src="/img/tiny.png" width="24" height="24">`)
@@ -364,6 +367,88 @@ test('panic closes filtered tabs and keeps the others', async () => {
     assert.ok(result.closed >= 1);
     assert.equal(filtered.isClosed(), true);
     assert.equal(plain.isClosed(), false);
+    await plain.close();
+    await ext.close();
+});
+
+test('"All media" blurs every image on an ordinary site until set back to "Detected"', async () => {
+    const ext = await extensionPage();
+    let status = await send(ext, { action: 'SET_SITE_BLUR_MODE', hostname: PLAIN, mode: 'always' });
+    assert.equal(status.alwaysBlur, true);
+    const tab = await context.newPage();
+    await tab.goto(`https://${PLAIN}/plain.html?always`);
+    await tab.waitForFunction(() => document.documentElement.classList.contains('nsfw-site'));
+    assert.match(await filterValue(tab, '#photo'), /blur/);
+    status = await send(ext, { action: 'SET_SITE_BLUR_MODE', hostname: PLAIN, mode: 'auto' });
+    assert.equal(Boolean(status.alwaysBlur), false);
+    await tab.waitForFunction(() => !document.documentElement.classList.contains('nsfw-site'));
+    assert.equal(await filterValue(tab, '#photo'), 'none');
+    await tab.close();
+    await ext.close();
+});
+
+test('large CSS background images are blurred on a filtered site; small ones are not', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/backgrounds.html`);
+    await tab.waitForSelector('#hero[data-nsfw-bg]', { timeout: 5000 });
+    assert.match(await filterValue(tab, '#hero'), /blur/);
+    assert.equal(await tab.locator('#badge').getAttribute('data-nsfw-bg'), null);
+    await tab.close();
+});
+
+test('a passcode locks settings until it is entered', async () => {
+    const ext = await extensionPage();
+    let state = await send(ext, { action: 'SET_PASSCODE', passcode: 'abcd' });
+    assert.equal(state.enabled, true);
+    assert.equal(state.locked, false);
+    state = await send(ext, { action: 'LOCK' });
+    assert.equal(state.locked, true);
+    const refused = await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurEnabled: false } });
+    assert.equal(refused.locked, true);
+    const settings = await send(ext, { action: 'GET_SETTINGS' });
+    assert.equal(settings.blurEnabled, true, 'locked change did not apply');
+    const wrong = await send(ext, { action: 'UNLOCK', passcode: 'nope' });
+    assert.ok(wrong.error);
+    state = await send(ext, { action: 'UNLOCK', passcode: 'abcd' });
+    assert.equal(state.locked, false);
+    const saved = await send(ext, { action: 'UPDATE_SETTINGS', settings: { showStats: true } });
+    assert.ok(!saved.error);
+    state = await send(ext, { action: 'SET_PASSCODE', passcode: '' });
+    assert.equal(state.enabled, false);
+    await ext.close();
+});
+
+test('searches for filtered sites or chosen words are removed from history', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { cleanSearches: true, searchKeywords: ['zebrafish'] } });
+    const tab = await context.newPage();
+    await tab.goto(`https://www.google.com/search?q=${FILTERED}`);
+    await tab.goto('https://www.google.com/search?q=zebrafish+tank');
+    await tab.goto('https://www.google.com/search?q=weather+today');
+    await tab.waitForTimeout(1500);
+    const items = await ext.evaluate(() => chrome.history.search({ text: '', startTime: 0, maxResults: 200 }));
+    const urls = items.map(item => item.url);
+    assert.ok(urls.some(url => url.includes('weather')), 'ordinary search kept');
+    assert.ok(!urls.some(url => url.includes('zebrafish')), 'keyword search removed');
+    assert.ok(!urls.some(url => url.includes('q=filtered.example.com')), 'site search removed');
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { cleanSearches: false, searchKeywords: [] } });
+    await tab.close();
+    await ext.close();
+});
+
+test('panic can also close tabs where something was blurred', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { panicCloseFlagged: true } });
+    const flagged = await context.newPage();
+    await flagged.goto(`https://${PLAIN}/flagged.html?panic`);
+    await flagged.waitForFunction(() => document.getElementById('flagA').classList.contains('nsfw-blur'), null, { timeout: 15000 });
+    const plain = await context.newPage();
+    await plain.goto(`https://${PLAIN}/plain.html?panic`);
+    const result = await send(ext, { action: 'PANIC' });
+    assert.equal(result.ok, true);
+    assert.equal(flagged.isClosed(), true);
+    assert.equal(plain.isClosed(), false);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { panicCloseFlagged: false } });
     await plain.close();
     await ext.close();
 });

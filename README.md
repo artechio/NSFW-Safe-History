@@ -58,9 +58,10 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 - **To peek:** press and hold; it's blurred again when you let go.
 - **To blur it again:** Alt+click it, or right-click → *Blur this again*.
 - **Blur until checked** (optional): on other sites, media stays blurred until the model clears it, so nothing flashes first.
-- **Don't blur on this site:** a switch in the popup (or a list in Settings) turns blur off for one site. History filtering still applies there.
+- **Blur on this site — Off / Detected / All media:** set in the popup (or with lists in Settings). *Detected* blurs only what the model flags; *All media* blurs every image and video on that site without filtering its history; *Off* turns blur off there while history filtering still applies.
 - **Wrong blur?** The popup's "Report it" link opens a GitHub issue with only the hostname filled in.
-- **Not checked:** CSS background images, `<canvas>` drawings, and media inside closed shadow roots.
+- **CSS background images:** large ones are blurred on filtered and *All media* sites; on other sites they aren't checked.
+- **Not checked:** `<canvas>` drawings and media inside closed shadow roots.
 
 | Blur off | Blur on (filtered site) |
 | --- | --- |
@@ -76,13 +77,15 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 - **Removal stats:** the popup shows how many visits were removed today and in total. The numbers are kept only on this device.
 - **Toolbar badge:** a small dot shows that the current tab is filtered, without naming why. `OFF` shows while the extension is paused. You can hide the dot and the counts.
 - **Clean-up on close:** when a filtered tab closes or moves on, its visits are removed again. You can also clear that site's cache, or everything including sign-in.
-- **Panic:** closes all filtered tabs (leaving a blank tab so the window stays open) and removes today's matching visits.
+- **Panic:** closes all filtered tabs and removes today's matching visits. A window that would close gets a blank tab, or a page you choose. It can also close tabs where something was blurred and mute tabs playing sound.
+- **Search cleanup** (optional): searches naming a filtered site, or containing words you choose, are removed from history on the major search engines.
 - **Right-click menu:** filter this site, turn blur off for this site, or panic. You can hide it in Settings.
 
 ### Privacy options
 
 - **Disguise filtered tabs:** filtered sites show as a blank new tab ("New tab" in Edge) with a blank icon in the tab strip, or a title and plain icon you choose.
 - **Pause for 15 minutes:** from the popup; turns back on by itself.
+- **Passcode lock:** settings and switches need a passcode to change (unlocked for 10 minutes after you enter it). Cleaning and Panic still work. It keeps casual hands out; it isn't strong security.
 - **No code in pages while blur and disguise are off:** the page script is only loaded when one of them is on.
 - **Clear site data when a filtered tab closes:** cache only, or everything, once no tab on that site is left open. Uses the optional *browsing data* permission, which is asked for only when you turn this on.
 - **Clean the downloads list:** removes downloads from filtered sites from the browser's download list. Files stay on disk. Uses the optional *downloads* permission.
@@ -95,11 +98,12 @@ On Edge for Android the popup opens as a full-width sheet.
 
 ### Settings
 
-<img src="docs/screenshots/options.png" width="560" alt="Settings page: general and privacy switches, blur strength and threshold, site lists, keyboard shortcuts, and backup">
+<img src="docs/screenshots/options.png" width="560" alt="Settings page: general and privacy switches, blur strength and threshold, site lists, list sources, keyboard shortcuts, search cleanup, panic options, passcode, and backup">
 
 - **Blur strength** (5–40 px) and **detection threshold** (0.50–0.95).
 - **Additional sites to filter:** sites that aren't on the list but should be treated as if they were.
 - **Exceptions:** sites on the list that you want left alone.
+- **More list sources:** up to 5 extra https domain lists, downloaded with the main list.
 - **Backup:** export your switches and site lists to JSON and import them on another browser. History is never included.
 - **Captcha-safe:** reCAPTCHA, hCaptcha, Cloudflare Turnstile and similar challenges are never blurred.
 

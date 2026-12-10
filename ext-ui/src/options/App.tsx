@@ -3,6 +3,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import {
   Download01Icon,
   KeyboardIcon,
+  LockIcon,
   Loading03Icon,
   RefreshIcon,
   Upload01Icon,
@@ -35,6 +36,10 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   exportSettings,
   getCapabilities,
+  getLockState,
+  lockNow,
+  setPasscode,
+  unlock,
   getSettings,
   getShortcuts,
   importSettings,
@@ -44,8 +49,30 @@ import {
   updateBlocklist,
   updateSettings,
   type ExtensionSettings,
+  type LockState,
   type Shortcut,
 } from "@/lib/extension"
+
+type ListKey =
+  | "customDomains"
+  | "excludedSites"
+  | "blurDisabledSites"
+  | "alwaysBlurSites"
+  | "searchKeywords"
+  | "extraBlocklists"
+  | "panicSafeUrl"
+
+function cleanDirty(): Record<ListKey, boolean> {
+  return {
+    customDomains: false,
+    excludedSites: false,
+    blurDisabledSites: false,
+    alwaysBlurSites: false,
+    searchKeywords: false,
+    extraBlocklists: false,
+    panicSafeUrl: false,
+  }
+}
 
 function lines(value: string) {
   return value
@@ -76,6 +103,14 @@ export function OptionsApp() {
   const [customDomains, setCustomDomains] = useState("")
   const [excludedSites, setExcludedSites] = useState("")
   const [blurDisabledSites, setBlurDisabledSites] = useState("")
+  const [alwaysBlurSites, setAlwaysBlurSites] = useState("")
+  const [searchKeywords, setSearchKeywords] = useState("")
+  const [extraBlocklists, setExtraBlocklists] = useState("")
+  const [panicSafeUrl, setPanicSafeUrl] = useState("")
+  const [lock, setLock] = useState<LockState | null>(null)
+  const [passcodeInput, setPasscodeInput] = useState("")
+  const [newPasscode, setNewPasscode] = useState("")
+  const [unlocking, setUnlocking] = useState(false)
   const mobile = useMemo(isMobileBrowser, [])
   const [incognitoAllowed, setIncognitoAllowed] = useState<boolean | null>(null)
   const [disguiseTitle, setDisguiseTitle] = useState("")
@@ -83,7 +118,7 @@ export function OptionsApp() {
   const fileInput = useRef<HTMLInputElement>(null)
   // Which list boxes the user has edited since the last load or save. Only those are saved,
   // so a site added from the popup meanwhile isn't overwritten by stale text here.
-  const dirty = useRef({ customDomains: false, excludedSites: false, blurDisabledSites: false })
+  const dirty = useRef<Record<ListKey, boolean>>(cleanDirty())
   const version = useMemo(() => chrome.runtime.getManifest().version, [])
 
   function applySettings(response: ExtensionSettings & { error?: string }) {
@@ -93,7 +128,71 @@ export function OptionsApp() {
     setCustomDomains((response.customDomains || []).join("\n"))
     setExcludedSites((response.excludedSites || []).join("\n"))
     setBlurDisabledSites((response.blurDisabledSites || []).join("\n"))
-    dirty.current = { customDomains: false, excludedSites: false, blurDisabledSites: false }
+    setAlwaysBlurSites((response.alwaysBlurSites || []).join("\n"))
+    setSearchKeywords((response.searchKeywords || []).join("\n"))
+    setExtraBlocklists((response.extraBlocklists || []).join("\n"))
+    setPanicSafeUrl(response.panicSafeUrl || "")
+    dirty.current = cleanDirty()
+  }
+
+  function refreshLock() {
+    return getLockState()
+      .then((state) => {
+        if (!state.error) setLock(state)
+      })
+      .catch(() => {})
+  }
+
+  // Saves are refused while locked (the unlock window can run out with this page open).
+  function wasLocked(response: { locked?: boolean } | null | undefined) {
+    if (!response?.locked) return false
+    setLock((current) => ({ enabled: true, until: 0, ...current, locked: true }))
+    toast.error("Settings locked again. Enter your passcode to keep editing.")
+    return true
+  }
+
+  async function onUnlock() {
+    setUnlocking(true)
+    try {
+      const state = await unlock(passcodeInput)
+      if (state.error) throw new Error(state.error)
+      setLock(state)
+      setPasscodeInput("")
+      const latest = await getSettings()
+      applySettings(latest)
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : "Could not unlock")
+    } finally {
+      setUnlocking(false)
+    }
+  }
+
+  async function onSetPasscode(remove = false) {
+    const value = remove ? "" : newPasscode
+    if (!remove && value.length < 4) {
+      toast.error("Use at least 4 characters")
+      return
+    }
+    try {
+      const state = await setPasscode(value)
+      if (state.error) throw new Error(state.error)
+      setLock(state)
+      setNewPasscode("")
+      toast.success(remove ? "Passcode removed" : "Passcode saved")
+    } catch (error) {
+      toast.error(
+        error instanceof Error && error.message ? error.message : "Could not save passcode",
+      )
+    }
+  }
+
+  async function onLockNow() {
+    try {
+      const state = await lockNow()
+      if (!state.error) setLock(state)
+    } catch {
+      // ignore
+    }
   }
 
   useEffect(() => {
@@ -101,6 +200,7 @@ export function OptionsApp() {
       .then(applySettings)
       .catch(() => toast.error("Could not load settings"))
       .finally(() => setLoading(false))
+    refreshLock()
     getShortcuts()
       .then(setShortcuts)
       .catch(() => {})
@@ -122,6 +222,13 @@ export function OptionsApp() {
               setExcludedSites((latest.excludedSites || []).join("\n"))
             if (!dirty.current.blurDisabledSites)
               setBlurDisabledSites((latest.blurDisabledSites || []).join("\n"))
+            if (!dirty.current.alwaysBlurSites)
+              setAlwaysBlurSites((latest.alwaysBlurSites || []).join("\n"))
+            if (!dirty.current.searchKeywords)
+              setSearchKeywords((latest.searchKeywords || []).join("\n"))
+            if (!dirty.current.extraBlocklists)
+              setExtraBlocklists((latest.extraBlocklists || []).join("\n"))
+            if (!dirty.current.panicSafeUrl) setPanicSafeUrl(latest.panicSafeUrl || "")
             setSettings((current) =>
               current
                 ? {
@@ -158,6 +265,11 @@ export function OptionsApp() {
     setSettings(nextLocal)
     try {
       const saved = await updateSettings(patch)
+      if (wasLocked(saved)) {
+        const latest = await getSettings().catch(() => null)
+        if (latest && !latest.error) setSettings(latest)
+        return
+      }
       if (saved.error) throw new Error(saved.error)
       setSettings(saved)
     } catch {
@@ -179,7 +291,12 @@ export function OptionsApp() {
       if (dirty.current.customDomains) patch.customDomains = lines(customDomains)
       if (dirty.current.excludedSites) patch.excludedSites = lines(excludedSites)
       if (dirty.current.blurDisabledSites) patch.blurDisabledSites = lines(blurDisabledSites)
+      if (dirty.current.alwaysBlurSites) patch.alwaysBlurSites = lines(alwaysBlurSites)
+      if (dirty.current.searchKeywords) patch.searchKeywords = lines(searchKeywords)
+      if (dirty.current.extraBlocklists) patch.extraBlocklists = lines(extraBlocklists)
+      if (dirty.current.panicSafeUrl) patch.panicSafeUrl = panicSafeUrl.trim()
       const next = await updateSettings(patch)
+      if (wasLocked(next)) return
       if (next.error) throw new Error(next.error)
       applySettings(next)
       toast.success("Settings saved")
@@ -208,6 +325,7 @@ export function OptionsApp() {
   async function onExport() {
     try {
       const response = await exportSettings()
+      if (wasLocked(response)) return
       if (!response?.ok || !response.backup) throw new Error("export failed")
       const blob = new Blob([JSON.stringify(response.backup, null, 2)], {
         type: "application/json",
@@ -228,6 +346,7 @@ export function OptionsApp() {
     if (!file) return
     try {
       const response = await importSettings(await file.text())
+      if (wasLocked(response)) return
       if (!response?.ok || !response.settings) {
         throw new Error(response?.error || "import failed")
       }
@@ -248,6 +367,46 @@ export function OptionsApp() {
     return (
       <div className="bg-background text-foreground flex min-h-screen items-center justify-center p-8">
         <HugeiconsIcon icon={Loading03Icon} className="animate-spin" />
+      </div>
+    )
+  }
+
+  if (lock?.locked) {
+    return (
+      <div className="bg-background text-foreground flex min-h-screen items-center justify-center p-5">
+        <Card size="sm" className="w-full max-w-sm gap-3 py-4">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <HugeiconsIcon icon={LockIcon} className="size-4" />
+              Settings are locked
+            </CardTitle>
+            <CardDescription>
+              Enter your passcode to change settings. Cleaning history and Panic still work while
+              locked.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form
+              className="flex gap-2"
+              onSubmit={(event) => {
+                event.preventDefault()
+                onUnlock()
+              }}
+            >
+              <Input
+                type="password"
+                autoFocus
+                autoComplete="current-password"
+                aria-label="Passcode"
+                value={passcodeInput}
+                onChange={(event) => setPasscodeInput(event.target.value)}
+              />
+              <Button type="submit" disabled={unlocking || !passcodeInput}>
+                Unlock
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
       </div>
     )
   }
@@ -690,6 +849,28 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
+            <CardTitle>Blur all media on these sites</CardTitle>
+            <CardDescription>
+              Every image and video on these sites starts blurred, as on filtered sites. History
+              isn’t affected. Enter one hostname per line.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Textarea
+              value={alwaysBlurSites}
+              onChange={(event) => {
+                dirty.current.alwaysBlurSites = true
+                setAlwaysBlurSites(event.target.value)
+              }}
+              rows={4}
+              spellCheck={false}
+              placeholder="forum.example.com"
+            />
+          </CardContent>
+        </Card>
+
+        <Card size="sm" className="gap-3 py-3">
+          <CardHeader>
             <CardTitle>Adult-site list</CardTitle>
             <CardDescription>
               {settings.lastBlocklistUpdate
@@ -697,6 +878,26 @@ export function OptionsApp() {
                 : "Updates weekly."}
             </CardDescription>
           </CardHeader>
+          <CardContent>
+            <Field>
+              <FieldLabel htmlFor="extraBlocklists">More list sources</FieldLabel>
+              <Textarea
+                id="extraBlocklists"
+                value={extraBlocklists}
+                onChange={(event) => {
+                  dirty.current.extraBlocklists = true
+                  setExtraBlocklists(event.target.value)
+                }}
+                rows={3}
+                spellCheck={false}
+                placeholder="https://example.com/domains.txt"
+              />
+              <FieldDescription>
+                Optional. Up to 5 https links to plain-text domain lists (one domain per line, or
+                hosts-file format). They’re downloaded with the main list; save, then update.
+              </FieldDescription>
+            </Field>
+          </CardContent>
           <CardFooter>
             <Button variant="outline" disabled={updatingList} onClick={onUpdateBlocklist}>
               {updatingList ? (
@@ -745,6 +946,153 @@ export function OptionsApp() {
             </CardFooter>
           </Card>
         )}
+
+        <Card size="sm" className="gap-3 py-3">
+          <CardHeader>
+            <CardTitle>Search cleanup</CardTitle>
+            <CardDescription>
+              Remove searches for filtered sites from your history, too.
+            </CardDescription>
+            <CardAction>
+              <Switch
+                id="cleanSearches"
+                aria-label="Remove matching searches"
+                checked={settings.cleanSearches}
+                onCheckedChange={(checked) =>
+                  persistToggle({ cleanSearches: checked }, { ...settings, cleanSearches: checked })
+                }
+              />
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            <Field>
+              <FieldLabel htmlFor="searchKeywords">Also remove searches containing</FieldLabel>
+              <Textarea
+                id="searchKeywords"
+                value={searchKeywords}
+                disabled={!settings.cleanSearches}
+                className={!settings.cleanSearches ? "opacity-60" : undefined}
+                onChange={(event) => {
+                  dirty.current.searchKeywords = true
+                  setSearchKeywords(event.target.value)
+                }}
+                rows={3}
+                spellCheck={false}
+                placeholder="one word or phrase per line"
+              />
+              <FieldDescription>
+                A search is removed when it names a filtered site or contains one of these words.
+                Works on Google, Bing, DuckDuckGo, Yahoo, Yandex, Ecosia, Brave, Startpage and
+                Baidu. Words are stored only on this device.
+              </FieldDescription>
+            </Field>
+          </CardContent>
+        </Card>
+
+        <Card size="sm" className="gap-3 py-3">
+          <CardHeader>
+            <CardTitle>Panic button</CardTitle>
+            <CardDescription>
+              What Panic does besides closing filtered tabs and cleaning today’s history.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="panicSafeUrl">Open this page instead</FieldLabel>
+                <Input
+                  id="panicSafeUrl"
+                  type="url"
+                  inputMode="url"
+                  spellCheck={false}
+                  placeholder="https://news.example.com (blank: a new tab)"
+                  value={panicSafeUrl}
+                  onChange={(event) => {
+                    dirty.current.panicSafeUrl = true
+                    setPanicSafeUrl(event.target.value)
+                  }}
+                />
+              </Field>
+              <Field orientation="horizontal" className="justify-between gap-4">
+                <FieldContent className="min-w-0">
+                  <FieldLabel htmlFor="panicCloseFlagged">Close tabs with blurred media</FieldLabel>
+                  <FieldDescription>
+                    Also close tabs where something was blurred, even on sites you don’t filter.
+                  </FieldDescription>
+                </FieldContent>
+                <Switch
+                  id="panicCloseFlagged"
+                  className="shrink-0"
+                  checked={settings.panicCloseFlagged}
+                  onCheckedChange={(checked) =>
+                    persistToggle(
+                      { panicCloseFlagged: checked },
+                      { ...settings, panicCloseFlagged: checked },
+                    )
+                  }
+                />
+              </Field>
+              <Field orientation="horizontal" className="justify-between gap-4">
+                <FieldContent className="min-w-0">
+                  <FieldLabel htmlFor="panicMute">Mute other tabs</FieldLabel>
+                  <FieldDescription>Silence any tab still playing sound.</FieldDescription>
+                </FieldContent>
+                <Switch
+                  id="panicMute"
+                  className="shrink-0"
+                  checked={settings.panicMute}
+                  onCheckedChange={(checked) =>
+                    persistToggle({ panicMute: checked }, { ...settings, panicMute: checked })
+                  }
+                />
+              </Field>
+            </FieldGroup>
+          </CardContent>
+        </Card>
+
+        <Card size="sm" className="gap-3 py-3">
+          <CardHeader>
+            <CardTitle>Passcode</CardTitle>
+            <CardDescription>
+              {lock?.enabled
+                ? "Settings are locked with a passcode. They stay unlocked for 10 minutes after you enter it."
+                : "Lock settings so a quick look can’t turn filtering off. It keeps casual hands out; it isn’t strong security."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form
+              className="flex flex-wrap gap-2"
+              onSubmit={(event) => {
+                event.preventDefault()
+                onSetPasscode()
+              }}
+            >
+              <Input
+                type="password"
+                autoComplete="new-password"
+                aria-label={lock?.enabled ? "New passcode" : "Passcode"}
+                placeholder={lock?.enabled ? "New passcode" : "At least 4 characters"}
+                className="min-w-0 flex-1"
+                value={newPasscode}
+                onChange={(event) => setNewPasscode(event.target.value)}
+              />
+              <Button type="submit" variant="outline" disabled={!newPasscode}>
+                {lock?.enabled ? "Change" : "Set passcode"}
+              </Button>
+            </form>
+          </CardContent>
+          {lock?.enabled ? (
+            <CardFooter className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={onLockNow}>
+                <HugeiconsIcon icon={LockIcon} data-icon="inline-start" />
+                Lock now
+              </Button>
+              <Button variant="ghost" onClick={() => onSetPasscode(true)}>
+                Remove passcode
+              </Button>
+            </CardFooter>
+          ) : null}
+        </Card>
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>

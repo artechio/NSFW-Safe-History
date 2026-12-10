@@ -6,6 +6,8 @@ const { hostLooksLikeCaptcha, urlLooksLikeCaptcha } = require('./lib/captcha');
 const { LruCache } = require('./lib/lru');
 const { exportSettings, parseBackup } = require('./lib/backup');
 const { STATS_KEY, normalizeStats, addRemoved } = require('./lib/stats');
+const { searchQuery, buildLabelSet, queryLooksFiltered } = require('./lib/search');
+const { createLock, checkPasscode, attemptAllowed, UNLOCK_MS } = require('./lib/lock');
 
 const MAX_CONCURRENT = 2;
 const CLASSIFY_TIMEOUT_MS = 25000;
@@ -21,12 +23,19 @@ const ISSUE_URL = 'https://github.com/artechio/NSFW-Safe-History/issues/new';
 
 // Messages content scripts may send. Everything else must come from the extension's own pages.
 const CONTENT_ACTIONS = new Set(['GET_SITE_STATUS', 'CLASSIFY_URLS']);
+// With a passcode set, these need the extension to be unlocked first. Cleaning history and
+// panic always work; they only ever add protection.
+const LOCKED_ACTIONS = new Set(['UPDATE_SETTINGS', 'IMPORT_SETTINGS', 'EXPORT_SETTINGS', 'SET_SITE_FILTER', 'SET_SITE_BLUR', 'SET_SITE_BLUR_MODE', 'SNOOZE']);
 
 let settingsCache = null;
 let settingsLoad = null;
 let domainSet = new Set();
 let customSet = new Set();
 let blurOffSet = new Set();
+let alwaysBlurSet = new Set();
+let blocklistLabels = new Set();
+let customLabels = new Set();
+const flaggedTabs = new Set();
 let blocklistReady = null;
 let blocklistLoaded = false;
 const pendingVisits = [];
@@ -95,6 +104,8 @@ function applySettings(settings) {
     settingsCache = settings;
     customSet = new Set(settings.customDomains);
     blurOffSet = new Set(settings.blurDisabledSites);
+    alwaysBlurSet = new Set(settings.alwaysBlurSites);
+    customLabels = buildLabelSet(settings.customDomains);
 }
 
 function hostnameOf(url) {
@@ -130,6 +141,10 @@ function isListed(hostname) {
     return isInBlocklist(hostname) || isIncluded(hostname);
 }
 
+function isAlwaysBlurred(hostname) {
+    return hostMatches(hostname, alwaysBlurSet);
+}
+
 function isBlurDisabled(hostname) {
     return hostMatches(hostname, blurOffSet);
 }
@@ -144,8 +159,19 @@ function urlIsProtected(url, settings) {
     return isWebUrl(url) && siteIsProtected(hostnameOf(url), settings);
 }
 
+// A search results page whose query names a filtered site (or one of your keywords).
+function isFilteredSearch(url, settings) {
+    if (!settings.cleanSearches) return false;
+    const query = searchQuery(url);
+    if (!query) return false;
+    const domains = { has: domain => domainSet.has(domain) || customSet.has(domain) };
+    const labels = { has: label => blocklistLabels.has(label) || customLabels.has(label) };
+    return queryLooksFiltered(query, { domains, labels, keywords: settings.searchKeywords });
+}
+
 function shouldCleanHistoryItem(item, settings) {
-    return Boolean(item && item.url) && urlIsProtected(item.url, settings);
+    if (!item || !item.url) return false;
+    return urlIsProtected(item.url, settings) || isFilteredSearch(item.url, settings);
 }
 
 async function hasPermission(permission) {
@@ -236,14 +262,12 @@ async function refreshBlocklist(force) {
     const stale = Date.now() - settings.lastBlocklistUpdate > BLOCKLIST_INTERVAL_MS;
     if (force || stale || !settings.lastBlocklistUpdate) {
         try {
-            const response = await fetch(BLOCKLIST_URL);
-            if (response.ok) {
-                const parsed = parseHosts(await response.text());
-                if (parsed.length) {
-                    domains = parsed;
-                    await writeDomains(domains);
-                    await saveSettings({ lastBlocklistUpdate: Date.now() });
-                }
+            const fetched = await downloadBlocklists(settings.extraBlocklists);
+            if (fetched && acceptBlocklist(fetched, domains.length, await sourcesChanged(settings.extraBlocklists))) {
+                domains = fetched;
+                await writeDomains(domains);
+                await chrome.storage.local.set({ blocklistSources: settings.extraBlocklists });
+                await saveSettings({ lastBlocklistUpdate: Date.now() });
             }
         } catch (error) {
             console.warn('Blocklist update failed', error);
@@ -251,8 +275,50 @@ async function refreshBlocklist(force) {
     }
 
     domainSet = new Set(domains);
+    blocklistLabels = buildLabelSet(domains);
     await pruneExcludedSites();
     return domainSet.size;
+}
+
+const MAX_BLOCKLIST_DOMAINS = 600000;
+
+// The main list plus any extra hosts-format lists you added. Returns null if the main list
+// can't be fetched, so a network hiccup never shrinks the list.
+async function downloadBlocklists(extraUrls) {
+    const response = await fetch(BLOCKLIST_URL);
+    if (!response.ok) return null;
+    const combined = new Set(parseHosts(await response.text()));
+    if (!combined.size) return null;
+    for (const url of extraUrls || []) {
+        try {
+            const extra = await fetch(url, { credentials: 'omit' });
+            if (!extra.ok) continue;
+            for (const domain of parseHosts(await extra.text())) {
+                if (combined.size >= MAX_BLOCKLIST_DOMAINS) break;
+                combined.add(domain);
+            }
+        } catch (error) {
+            console.warn(`Extra blocklist ${url} failed`, error);
+        }
+    }
+    return [...combined];
+}
+
+async function sourcesChanged(extraUrls) {
+    const stored = await chrome.storage.local.get('blocklistSources');
+    return JSON.stringify(stored.blocklistSources || []) !== JSON.stringify(extraUrls || []);
+}
+
+// A list that suddenly lost more than half its entries is more likely a broken upstream file
+// than a real change, so it's ignored unless you changed the sources yourself.
+function acceptBlocklist(next, previousCount, changedSources) {
+    if (!next.length) return false;
+    if (changedSources || previousCount < 1000) return true;
+    if (next.length < previousCount * 0.5) {
+        console.warn(`Blocklist update ignored: ${next.length} domains, down from ${previousCount}`);
+        return false;
+    }
+    return true;
 }
 
 function bootBlocklist() {
@@ -387,7 +453,7 @@ async function classifyForTab(urls, sender) {
         return skip();
     }
 
-    if (siteIsProtected(hostname, settings)) {
+    if (siteIsProtected(hostname, settings) || isAlwaysBlurred(hostname)) {
         return {
             results: list.map(url => ({ url, nsfw: !urlLooksLikeCaptcha(url) })),
             listed: true
@@ -400,6 +466,8 @@ async function classifyForTab(urls, sender) {
         if (urlLooksLikeCaptcha(url)) return { url, nsfw: false };
         return { url, ...(await classifyCached(url, settings.nsfwThreshold)) };
     }));
+    // Remembered for panic's "also close tabs with flagged media" option.
+    if (sender && sender.tab && results.some(result => result.nsfw)) flagTab(sender.tab.id);
     return { results };
 }
 
@@ -523,14 +591,97 @@ async function setSiteFilter(hostname, enabled) {
 }
 
 async function setSiteBlur(hostname, enabled) {
+    return setSiteBlurMode(hostname, enabled ? 'auto' : 'never');
+}
+
+// Per-site blur: 'never', 'auto' (the normal rules) or 'always' (blur everything, like a
+// filtered site, without touching history).
+async function setSiteBlurMode(hostname, mode) {
     const host = String(hostname || '').toLowerCase();
     if (!host) throw new Error('No site');
+    if (!['never', 'auto', 'always'].includes(mode)) throw new Error('Unknown blur mode');
     const settings = await getSettings();
-    // Drop the host and any parent entry that covers it, so turning blur back on always works.
-    const disabled = settings.blurDisabledSites.filter(site => !hostMatches(host, new Set([site])));
-    if (!enabled) disabled.push(host);
-    await saveSettings({ blurDisabledSites: disabled });
+    // Drop the host and any parent entry that covers it, so the chosen mode always wins.
+    const notCovering = site => !hostMatches(host, new Set([site]));
+    const disabled = settings.blurDisabledSites.filter(notCovering);
+    const always = settings.alwaysBlurSites.filter(notCovering);
+    if (mode === 'never') disabled.push(host);
+    if (mode === 'always') always.push(host);
+    await saveSettings({ blurDisabledSites: disabled, alwaysBlurSites: always });
     return getSiteStatus(host, host);
+}
+
+// ---- Tabs where the model flagged something (for panic) ----
+
+function flagTab(tabId) {
+    if (flaggedTabs.has(tabId)) return;
+    flaggedTabs.add(tabId);
+    chrome.storage.session.set({ flaggedTabs: [...flaggedTabs] }).catch(() => {});
+}
+
+function unflagTab(tabId) {
+    if (!flaggedTabs.delete(tabId)) return;
+    chrome.storage.session.set({ flaggedTabs: [...flaggedTabs] }).catch(() => {});
+}
+
+const flaggedLoad = chrome.storage.session.get('flaggedTabs')
+    .then(stored => (stored.flaggedTabs || []).forEach(id => flaggedTabs.add(id)))
+    .catch(() => {});
+
+// ---- Passcode lock ----
+
+async function readLock() {
+    const stored = await chrome.storage.local.get('lock');
+    return stored.lock || null;
+}
+
+async function unlockState() {
+    const stored = await chrome.storage.session.get('unlock');
+    return stored.unlock || {};
+}
+
+async function isLocked() {
+    const lock = await readLock();
+    if (!lock) return false;
+    const state = await unlockState();
+    return !(state.until > Date.now());
+}
+
+async function getLockState() {
+    const lock = await readLock();
+    const state = await unlockState();
+    const unlocked = Boolean(lock) && state.until > Date.now();
+    return { enabled: Boolean(lock), locked: Boolean(lock) && !unlocked, until: unlocked ? state.until : 0 };
+}
+
+async function unlock(passcode) {
+    const lock = await readLock();
+    if (!lock) return getLockState();
+    const state = await unlockState();
+    if (!attemptAllowed(state)) throw new Error('Too many tries. Wait 30 seconds.');
+    if (!(await checkPasscode(lock, passcode))) {
+        await chrome.storage.session.set({ unlock: { failures: (state.failures || 0) + 1, lastFailure: Date.now() } });
+        throw new Error('Wrong passcode');
+    }
+    await chrome.storage.session.set({ unlock: { until: Date.now() + UNLOCK_MS } });
+    return getLockState();
+}
+
+async function relock() {
+    await chrome.storage.session.remove('unlock');
+    return getLockState();
+}
+
+async function setPasscode(passcode) {
+    if (await isLocked()) throw new Error('Unlock first');
+    if (!passcode) {
+        await chrome.storage.local.remove('lock');
+        await chrome.storage.session.remove('unlock');
+        return getLockState();
+    }
+    await chrome.storage.local.set({ lock: await createLock(passcode) });
+    await chrome.storage.session.set({ unlock: { until: Date.now() + UNLOCK_MS } });
+    return getLockState();
 }
 
 // ---- Sweep on leave: delete a filtered tab's URLs again once it closes or moves on ----
@@ -632,16 +783,25 @@ function watchDownloads() {
 async function panic() {
     await bootBlocklist();
     const settings = await getSettings();
+    await flaggedLoad;
     const tabs = await chrome.tabs.query({});
-    // A tab still loading has its destination in pendingUrl.
-    const targets = tabs.filter(tab => urlIsProtected(tab.pendingUrl || tab.url, settings));
+    // A tab still loading has its destination in pendingUrl. Optionally, tabs where the model
+    // flagged media on an ordinary site go too.
+    const targets = tabs.filter(tab => urlIsProtected(tab.pendingUrl || tab.url, settings)
+        || (settings.panicCloseFlagged && flaggedTabs.has(tab.id)));
     const byWindow = new Map();
     for (const tab of tabs) byWindow.set(tab.windowId, (byWindow.get(tab.windowId) || 0) + 1);
     const closingByWindow = new Map();
     for (const tab of targets) closingByWindow.set(tab.windowId, (closingByWindow.get(tab.windowId) || 0) + 1);
-    // Leave a blank tab in any window that would otherwise close, so the browser stays open.
+    // Leave a tab in any window that would otherwise close, so the browser stays open: your
+    // safe page if you set one, otherwise a blank new tab.
+    const safe = settings.panicSafeUrl ? { url: settings.panicSafeUrl } : {};
     for (const [windowId, closing] of closingByWindow) {
-        if (closing >= byWindow.get(windowId)) await chrome.tabs.create({ windowId, active: true }).catch(() => {});
+        if (closing >= byWindow.get(windowId)) await chrome.tabs.create({ windowId, active: true, ...safe }).catch(() => {});
+    }
+    if (settings.panicMute) {
+        const audible = tabs.filter(tab => tab.audible && !targets.includes(tab));
+        await Promise.all(audible.map(tab => chrome.tabs.update(tab.id, { muted: true }).catch(() => {})));
     }
     for (const tab of targets) await rememberForSweep(tab.id, tab.pendingUrl || tab.url);
     if (targets.length) await chrome.tabs.remove(targets.map(tab => tab.id));
@@ -778,6 +938,8 @@ async function runCommand(command, tab) {
     const settings = await getSettings();
     // Same as the popup: with the extension off, shortcuts and menu entries do nothing.
     if (!settings.enabled) return;
+    // A passcode also covers the shortcuts that lower protection.
+    if (['toggle-blur', 'toggle-site-filter', 'toggle-site-blur'].includes(command) && await isLocked()) return;
     if (command === 'toggle-blur') {
         await saveSettings({ blurEnabled: !settings.blurEnabled });
         return;
@@ -838,6 +1000,7 @@ async function getSiteStatus(frameHostname, tabHostname) {
         inIncluded,
         inExcluded,
         blurDisabled: isBlurDisabled(tabHost),
+        alwaysBlur: !captchaFrame && isAlwaysBlurred(tabHost),
         aiBlur: Boolean(chrome.offscreen),
         captchaFrame,
         hostname: frameHost || tabHost,
@@ -847,7 +1010,7 @@ async function getSiteStatus(frameHostname, tabHostname) {
 
 // What a content script needs to know about its page, and nothing more (no site lists).
 function pageStatus(status) {
-    const fields = ['enabled', 'blurEnabled', 'blurIntensity', 'blurUntilChecked', 'disguiseTabs', 'disguiseTitle', 'disguiseIcon', 'listed', 'inExcluded', 'blurDisabled', 'captchaFrame'];
+    const fields = ['enabled', 'blurEnabled', 'blurIntensity', 'blurUntilChecked', 'disguiseTabs', 'disguiseTitle', 'disguiseIcon', 'listed', 'alwaysBlur', 'inExcluded', 'blurDisabled', 'captchaFrame'];
     return Object.fromEntries(fields.map(key => [key, status[key]]));
 }
 
@@ -869,6 +1032,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ error: 'Not allowed from a page' });
         return undefined;
     }
+    if (LOCKED_ACTIONS.has(message.action)) {
+        isLocked().then(locked => {
+            if (locked) sendResponse({ ok: false, error: 'locked', locked: true });
+            else handleMessage(message, sender, sendResponse);
+        }).catch(error => sendResponse({ ok: false, error: error.message }));
+        return true;
+    }
+    return handleMessage(message, sender, sendResponse);
+});
+
+function handleMessage(message, sender, sendResponse) {
 
     switch (message.action) {
         case 'GET_SETTINGS':
@@ -894,6 +1068,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             return respond(setSiteFilter(message.hostname, Boolean(message.enabled)), sendResponse);
         case 'SET_SITE_BLUR':
             return respond(setSiteBlur(message.hostname, Boolean(message.enabled)), sendResponse);
+        case 'SET_SITE_BLUR_MODE':
+            return respond(setSiteBlurMode(message.hostname, message.mode), sendResponse);
+        case 'GET_LOCK_STATE':
+            return respond(getLockState(), sendResponse);
+        case 'UNLOCK':
+            return respond(unlock(String(message.passcode || '')), sendResponse);
+        case 'LOCK':
+            return respond(relock(), sendResponse);
+        case 'SET_PASSCODE':
+            return respond(setPasscode(String(message.passcode || '')), sendResponse);
         case 'SNOOZE':
             return respond(snooze(message.minutes), sendResponse);
         case 'RESUME':
@@ -916,7 +1100,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         default:
             return undefined;
     }
-});
+}
 
 function reportUrl(hostname) {
     const host = String(hostname || '').replace(/[^a-z0-9.-]/gi, '');
@@ -968,6 +1152,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
             if (!oldValue || !newValue || oldValue.showContextMenu !== newValue.showContextMenu) await setupContextMenus();
             if (needsContentScript(oldValue) !== needsContentScript(newValue)) await syncContentScripts();
             await notifyTabs(blurSettingsChanged(oldValue, newValue));
+            if (oldValue && newValue && JSON.stringify(oldValue.extraBlocklists) !== JSON.stringify(newValue.extraBlocklists)) {
+                await refreshBlocklist(true);
+            }
         })
         .catch(error => console.warn('Settings reload failed', error));
 });
@@ -987,6 +1174,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (!changeInfo.url && changeInfo.status !== 'loading') return;
     updateBadge(tabId, tab.url).catch(() => {});
     if (!changeInfo.url) return;
+    unflagTab(tabId);
     (async () => {
         await bootBlocklist();
         const settings = await getSettings();
@@ -1001,6 +1189,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 chrome.tabs.onRemoved.addListener(tabId => {
+    unflagTab(tabId);
     takeSweep(tabId)
         .then(urls => sweepUrls(urls, { closed: true }))
         .catch(error => console.warn('Sweep on close failed', error));
