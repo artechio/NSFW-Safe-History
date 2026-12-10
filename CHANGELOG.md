@@ -2,6 +2,26 @@
 
 All notable changes to NSFW Safe History are documented here.
 
+## [2.4.1] — 2026-12-10
+
+### Fixed
+- **Search cleanup removed ordinary searches.** Site names were taken from every entry on the list, so a listed subdomain such as `nsfw.reddit.com` made “reddit”, “github”, “wordpress”, “camera” or “german” count as adult sites. Now a name counts only if it comes from a site's own domain and is listed under several endings, or plainly reads as adult. A test runs ordinary searches against the real list
+- Search keywords match whole words only: “sex” no longer matches “Essex”
+- Search cleanup also covers ya.ru, Bing Copilot search, Qwant, Kagi, Naver, and searches inside YouTube and Reddit. Hyphenated names (“site-downloader”) are recognised
+- **Filtering no longer waits for the list download.** The list on your device is used at once; a fresh copy downloads in the background, with a 20-second timeout. After a failed or ignored download it waits 6 hours before trying again on its own, and only one download runs at a time
+- **Background images:** only picture-like boxes are blurred, not page sections with text or boxes holding buttons, and never captchas. Backgrounds set later by lazy loading are caught, and long pages are scanned in small steps
+- **Extra list sources:** a source that fails keeps its last good copy, a web page or a file with no domains is refused, and Settings shows each source's domain count or error
+- Panic's “close tabs with blurred media” only removes those pages from history; it no longer clears their cookies or sign-in. It also covers *All media* sites. A tab keeps its flag while it stays on the same site
+- Panic, its shortcut and “Remove matching visits” now work while the extension is off or paused, and they no longer change the period picked in the popup
+- **Blur until checked:** images that can't be checked are no longer held blurred for good (Data Saver, unreadable images); a failed check of a video no longer counts as clean; it now reaches inside web components; and it's turned off on browsers that can't run the model
+- Blur modes now apply on sites in your exceptions list, where they did nothing before
+- A blur mode chosen on `www.example.com` covers `example.com` too
+- Settings: text you typed is kept when the lock comes back and you unlock again, and typed blur strength or threshold survive other switches. The page notices when the lock comes back
+- Several unlock tries at once can no longer get around the 30-second wait
+- The right-click item is now “Blur this” and shows only while blur is on
+- Turning blur on and off no longer stacks copies of the page stylesheet
+- A browser without session storage no longer stops the extension from starting, and Settings says so if blur can't run in pages at all
+
 ## [2.4.0] — 2026-12-09
 
 ### Added

@@ -57,6 +57,20 @@ const PAGES = {
     '/backgrounds.html': page(`
         <div id="hero" style="width:300px;height:300px;background-image:url(/img/big.png?bg)"></div>
         <div id="badge" style="width:40px;height:40px;background-image:url(/img/tiny.png?bg)"></div>`),
+    '/cards.html': page(`
+        <div id="wrapper" style="width:600px;height:400px;background-image:url(/img/big.png?wrap)">
+            <p>This whole section has a textured background, and plenty of ordinary text that must stay readable on the page.</p>
+        </div>
+        <div id="card" style="width:300px;height:300px;background-image:url(/img/big.png?card)">
+            <button id="cardButton">Play</button>
+        </div>
+        <div id="lazy" style="width:300px;height:300px"></div>
+        <script>
+            window.cardClicks = 0;
+            document.getElementById('cardButton').addEventListener('click', () => { window.cardClicks += 1; });
+            // Lazy loaders set the background later, through style.
+            setTimeout(() => { document.getElementById('lazy').style.backgroundImage = 'url(/img/big.png?lazy)'; }, 2500);
+        </script>`),
     '/plain.html': page(`
         <img id="photo" src="/img/big.png" width="300" height="300">
         <img id="icon" src="/img/tiny.png" width="24" height="24">`)
@@ -80,6 +94,12 @@ async function serve(route) {
         // Arrives after the first scan, as icons often do on real pages.
         await new Promise(resolve => setTimeout(resolve, 400));
     }
+    if (url.pathname === '/good-list.txt') {
+        return route.fulfill({ contentType: 'text/plain', body: '# test list\n0.0.0.0 extralisted.example.com\n' });
+    }
+    if (url.pathname === '/list-page.html') {
+        return route.fulfill({ contentType: 'text/html', body: page('<p>Domains: github.com example.org</p>') });
+    }
     if (url.pathname.endsWith('.png')) {
         return route.fulfill({ contentType: 'image/png', body: assets[url.pathname] || assets['/img/big.png'] });
     }
@@ -98,6 +118,9 @@ async function launch() {
     if (process.env.PW_CHROMIUM_PATH) options.executablePath = process.env.PW_CHROMIUM_PATH;
     context = await chromium.launchPersistentContext(userDataDir, options);
     await context.route(/^https?:\/\/([a-z]+\.example\.com|www\.google\.com)\//, serve);
+    // The main list download gets the bundled copy, so tests never depend on the network.
+    const bundled = fs.readFileSync(path.resolve(__dirname, '..', 'assets', 'blocklist.txt'), 'utf8');
+    await context.route(/^https:\/\/raw\.githubusercontent\.com\//, route => route.fulfill({ contentType: 'text/plain', body: bundled }));
     worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
     extensionId = new URL(worker.url()).host;
 }
@@ -450,5 +473,50 @@ test('panic can also close tabs where something was blurred', async () => {
     assert.equal(plain.isClosed(), false);
     await send(ext, { action: 'UPDATE_SETTINGS', settings: { panicCloseFlagged: false } });
     await plain.close();
+    await ext.close();
+});
+
+test('background blur skips page sections and boxes with controls, and catches late backgrounds', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/cards.html`);
+    await tab.waitForSelector('#lazy[data-nsfw-bg]', { timeout: 8000 });
+    assert.match(await filterValue(tab, '#lazy'), /blur/);
+    assert.equal(await tab.locator('#wrapper').getAttribute('data-nsfw-bg'), null, 'a section with text stays readable');
+    assert.equal(await tab.locator('#card').getAttribute('data-nsfw-bg'), null, 'a box with a button is left alone');
+    await tab.click('#cardButton');
+    assert.equal(await tab.evaluate(() => window.cardClicks), 1, 'the first click reaches the button');
+    await tab.close();
+});
+
+test('panic still works while paused', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'SNOOZE', minutes: 15 });
+    const filtered = await context.newPage();
+    await filtered.goto(`https://${FILTERED}/gallery.html?paused`);
+    const result = await send(ext, { action: 'PANIC' });
+    assert.equal(result.ok, true);
+    assert.equal(filtered.isClosed(), true);
+    await send(ext, { action: 'RESUME' });
+    await ext.close();
+});
+
+test('extra list sources: a good list filters its sites, a web page is refused with a reason', async () => {
+    const ext = await extensionPage();
+    const good = 'https://lists.example.com/good-list.txt';
+    const bad = 'https://lists.example.com/list-page.html';
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { extraBlocklists: [good, bad] } });
+    const result = await send(ext, { action: 'UPDATE_BLOCKLIST' });
+    assert.equal(result.ok, true);
+    assert.ok(!result.status.main.error, result.status.main.error);
+    assert.equal(result.status.extras[good].count, 1);
+    assert.match(result.status.extras[bad].error, /web page/);
+    assert.ok(result.count > 1000, 'the main list is kept');
+    const tab = await context.newPage();
+    await tab.goto('https://extralisted.example.com/plain.html');
+    await tab.waitForFunction(() => document.documentElement.classList.contains('nsfw-site'));
+    const stored = await send(ext, { action: 'GET_BLOCKLIST_STATUS' });
+    assert.match(stored.status.extras[bad].error, /web page/);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { extraBlocklists: [] } });
+    await tab.close();
     await ext.close();
 });

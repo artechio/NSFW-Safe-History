@@ -149,6 +149,7 @@ export type Capabilities = {
   incognitoAllowed: boolean | null
   shortcuts: boolean
   contextMenus: boolean
+  pageScripts: boolean
   permissions: { downloads: boolean; browsingData: boolean }
   error?: string
 }
@@ -248,9 +249,24 @@ export function getShortcuts(): Promise<Shortcut[]> {
   })
 }
 
+export type SourceStatus = { at: number; count?: number; error?: string; kept?: number }
+export type BlocklistStatus = { main: SourceStatus; extras: Record<string, SourceStatus> }
+
 export function updateBlocklist() {
-  return sendMessage<{ ok: boolean; count?: number; error?: string }>({
+  return sendMessage<{
+    ok: boolean
+    count?: number
+    accepted?: boolean
+    status?: BlocklistStatus
+    error?: string
+  }>({
     action: "UPDATE_BLOCKLIST",
+  })
+}
+
+export function getBlocklistStatus() {
+  return sendMessage<{ count: number; status: BlocklistStatus | null; error?: string }>({
+    action: "GET_BLOCKLIST_STATUS",
   })
 }
 

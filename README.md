@@ -61,7 +61,7 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 - **Blur on this site — Off / Detected / All media:** set in the popup (or with lists in Settings). *Detected* blurs only what the model flags; *All media* blurs every image and video on that site without filtering its history; *Off* turns blur off there while history filtering still applies.
 - **Wrong blur?** The popup's "Report it" link opens a GitHub issue with only the hostname filled in.
 - **CSS background images:** large ones are blurred on filtered and *All media* sites; on other sites they aren't checked.
-- **Not checked:** `<canvas>` drawings and media inside closed shadow roots.
+- **Not checked:** `<canvas>` drawings, media inside closed shadow roots, and backgrounds drawn with CSS pseudo-elements.
 
 | Blur off | Blur on (filtered site) |
 | --- | --- |
@@ -78,7 +78,7 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 - **Toolbar badge:** a small dot shows that the current tab is filtered, without naming why. `OFF` shows while the extension is paused. You can hide the dot and the counts.
 - **Clean-up on close:** when a filtered tab closes or moves on, its visits are removed again. You can also clear that site's cache, or everything including sign-in.
 - **Panic:** closes all filtered tabs and removes today's matching visits. A window that would close gets a blank tab, or a page you choose. It can also close tabs where something was blurred and mute tabs playing sound.
-- **Search cleanup** (optional): searches naming a filtered site, or containing words you choose, are removed from history on the major search engines.
+- **Search cleanup** (optional): searches naming a filtered site, or containing words you choose, are removed from history on the major search engines and in YouTube and Reddit searches.
 - **Right-click menu:** filter this site, turn blur off for this site, or panic. You can hide it in Settings.
 
 ### Privacy options

@@ -35,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   exportSettings,
+  getBlocklistStatus,
   getCapabilities,
   getLockState,
   lockNow,
@@ -48,6 +49,7 @@ import {
   requestPermission,
   updateBlocklist,
   updateSettings,
+  type BlocklistStatus,
   type ExtensionSettings,
   type LockState,
   type Shortcut,
@@ -113,6 +115,9 @@ export function OptionsApp() {
   const [unlocking, setUnlocking] = useState(false)
   const mobile = useMemo(isMobileBrowser, [])
   const [incognitoAllowed, setIncognitoAllowed] = useState<boolean | null>(null)
+  const [aiBlur, setAiBlur] = useState(true)
+  const [pageScripts, setPageScripts] = useState(true)
+  const [listStatus, setListStatus] = useState<BlocklistStatus | null>(null)
   const [disguiseTitle, setDisguiseTitle] = useState("")
   const [shortcuts, setShortcuts] = useState<Shortcut[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
@@ -158,8 +163,9 @@ export function OptionsApp() {
       if (state.error) throw new Error(state.error)
       setLock(state)
       setPasscodeInput("")
+      // Whatever was typed before the lock came back is kept, ready to save.
       const latest = await getSettings()
-      applySettings(latest)
+      if (!latest.error) mergeLatest(latest)
     } catch (error) {
       toast.error(error instanceof Error && error.message ? error.message : "Could not unlock")
     } finally {
@@ -205,44 +211,70 @@ export function OptionsApp() {
       .then(setShortcuts)
       .catch(() => {})
     getCapabilities()
-      .then((caps) => setIncognitoAllowed(caps.error ? null : caps.incognitoAllowed))
+      .then((caps) => {
+        if (caps.error) return
+        setIncognitoAllowed(caps.incognitoAllowed)
+        setAiBlur(caps.aiBlur !== false)
+        setPageScripts(caps.pageScripts !== false)
+      })
+      .catch(() => {})
+    getBlocklistStatus()
+      .then((response) => {
+        if (!response.error) setListStatus(response.status)
+      })
       .catch(() => {})
   }, [])
+
+  // The unlock window runs out on its own; check now and then, and when the page is shown
+  // again, so the page doesn't look unlocked when it isn't.
+  useEffect(() => {
+    if (!lock?.enabled || lock.locked) return
+    const timer = window.setInterval(refreshLock, 30000)
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refreshLock()
+    }
+    document.addEventListener("visibilitychange", onVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", onVisible)
+    }
+  }, [lock?.enabled, lock?.locked])
 
   useEffect(
     () =>
       onSettingsChanged(() => {
         getSettings()
           .then((latest) => {
-            if (latest.error) return
-            // Refresh list boxes the user hasn't touched; keep unsaved edits in the others.
-            if (!dirty.current.customDomains)
-              setCustomDomains((latest.customDomains || []).join("\n"))
-            if (!dirty.current.excludedSites)
-              setExcludedSites((latest.excludedSites || []).join("\n"))
-            if (!dirty.current.blurDisabledSites)
-              setBlurDisabledSites((latest.blurDisabledSites || []).join("\n"))
-            if (!dirty.current.alwaysBlurSites)
-              setAlwaysBlurSites((latest.alwaysBlurSites || []).join("\n"))
-            if (!dirty.current.searchKeywords)
-              setSearchKeywords((latest.searchKeywords || []).join("\n"))
-            if (!dirty.current.extraBlocklists)
-              setExtraBlocklists((latest.extraBlocklists || []).join("\n"))
-            if (!dirty.current.panicSafeUrl) setPanicSafeUrl(latest.panicSafeUrl || "")
-            setSettings((current) =>
-              current
-                ? {
-                    ...latest,
-                    blurIntensity: current.blurIntensity,
-                    nsfwThreshold: current.nsfwThreshold,
-                  }
-                : latest,
-            )
+            if (!latest.error) mergeLatest(latest)
           })
           .catch(() => {})
       }),
     [],
   )
+
+  // Refresh list boxes the user hasn't touched; keep unsaved edits in the others, and in the
+  // number fields.
+  function mergeLatest(latest: ExtensionSettings) {
+    if (!dirty.current.customDomains) setCustomDomains((latest.customDomains || []).join("\n"))
+    if (!dirty.current.excludedSites) setExcludedSites((latest.excludedSites || []).join("\n"))
+    if (!dirty.current.blurDisabledSites)
+      setBlurDisabledSites((latest.blurDisabledSites || []).join("\n"))
+    if (!dirty.current.alwaysBlurSites)
+      setAlwaysBlurSites((latest.alwaysBlurSites || []).join("\n"))
+    if (!dirty.current.searchKeywords) setSearchKeywords((latest.searchKeywords || []).join("\n"))
+    if (!dirty.current.extraBlocklists)
+      setExtraBlocklists((latest.extraBlocklists || []).join("\n"))
+    if (!dirty.current.panicSafeUrl) setPanicSafeUrl(latest.panicSafeUrl || "")
+    setSettings((current) =>
+      current
+        ? {
+            ...latest,
+            blurIntensity: current.blurIntensity,
+            nsfwThreshold: current.nsfwThreshold,
+          }
+        : latest,
+    )
+  }
 
   // Optional permissions are asked for only when the feature is switched on.
   async function toggleWithPermission(
@@ -271,7 +303,12 @@ export function OptionsApp() {
         return
       }
       if (saved.error) throw new Error(saved.error)
-      setSettings(saved)
+      // Keep number fields that were typed but not saved yet.
+      setSettings((current) =>
+        current
+          ? { ...saved, blurIntensity: current.blurIntensity, nsfwThreshold: current.nsfwThreshold }
+          : saved,
+      )
     } catch {
       toast.error("Could not save setting")
       const latest = await getSettings().catch(() => null)
@@ -312,9 +349,19 @@ export function OptionsApp() {
     try {
       const response = await updateBlocklist()
       if (!response?.ok) throw new Error("update failed")
-      toast.success(`Adult-site list updated (${response.count} domains)`)
+      if (response.status) setListStatus(response.status)
+      const failed = response.status
+        ? Object.values(response.status.extras).filter((entry) => entry.error).length
+        : 0
+      if (response.status?.main.error)
+        toast.error(`List not updated: ${response.status.main.error}`)
+      else if (failed)
+        toast.warning(
+          `List updated (${response.count} domains), but ${failed} ${failed === 1 ? "source" : "sources"} failed`,
+        )
+      else toast.success(`Adult-site list updated (${response.count} domains)`)
       const next = await getSettings()
-      applySettings(next)
+      if (!next.error) mergeLatest(next)
     } catch {
       toast.error("Could not update the adult-site list")
     } finally {
@@ -437,6 +484,18 @@ export function OptionsApp() {
             v{version}
           </Badge>
         </header>
+
+        {pageScripts ? null : (
+          <Card size="sm" className="gap-3 py-3">
+            <CardHeader>
+              <CardTitle>Blur and tab disguise can’t run here</CardTitle>
+              <CardDescription>
+                This browser doesn’t let extensions add scripts to pages, so media blur and tab
+                disguise do nothing. History cleanup, Panic and everything else still work.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        )}
 
         {incognitoAllowed === false ? (
           <Card size="sm" className="gap-3 py-3">
@@ -720,13 +779,14 @@ export function OptionsApp() {
                     On other sites, keep images and videos blurred until the model says they’re
                     fine, so nothing flashes on screen first. Pages look blurry for a moment while
                     they load.
+                    {aiBlur ? "" : " Needs the on-device model, which this browser can’t run."}
                   </FieldDescription>
                 </FieldContent>
                 <Switch
                   id="blurUntilChecked"
                   className="shrink-0"
-                  disabled={blurControlsDisabled}
-                  checked={settings.blurUntilChecked}
+                  disabled={blurControlsDisabled || !aiBlur}
+                  checked={settings.blurUntilChecked && aiBlur}
                   onCheckedChange={(checked) =>
                     persistToggle(
                       { blurUntilChecked: checked },
@@ -876,6 +936,7 @@ export function OptionsApp() {
               {settings.lastBlocklistUpdate
                 ? formatLastUpdated(settings.lastBlocklistUpdate)
                 : "Updates weekly."}
+              {listStatus?.main.error ? ` Last try failed: ${listStatus.main.error}.` : ""}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -896,6 +957,25 @@ export function OptionsApp() {
                 Optional. Up to 5 https links to plain-text domain lists (one domain per line, or
                 hosts-file format). They’re downloaded with the main list; save, then update.
               </FieldDescription>
+              {listStatus && Object.keys(listStatus.extras).length ? (
+                <ul className="flex flex-col gap-1" aria-label="List sources">
+                  {Object.entries(listStatus.extras).map(([url, entry]) => (
+                    <li key={url} className="flex flex-col text-[11px] leading-snug">
+                      <span className="text-muted-foreground truncate" title={url}>
+                        {url}
+                      </span>
+                      {entry.error ? (
+                        <span className="text-destructive">
+                          {entry.error}
+                          {entry.kept ? ` Using the last good copy (${entry.kept} domains).` : ""}
+                        </span>
+                      ) : (
+                        <span>{new Intl.NumberFormat().format(entry.count || 0)} domains</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </Field>
           </CardContent>
           <CardFooter>
