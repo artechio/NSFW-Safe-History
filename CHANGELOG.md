@@ -2,6 +2,27 @@
 
 All notable changes to NSFW Safe History are documented here.
 
+## [2.5.2] — 2026-12-10
+
+### Fixed
+- **“Filter this site” in the popup failed on `www.` sites** (since 2.5.1): turning it off did nothing for sites the adult list has only with `www.`, or that an older version saved with `www.`, and an old `www.` exception could keep a site unfiltered while the popup said it was filtered. The shortcut and right-click item had the same problem
+- **The adult-site list could be replaced by a block page** (a school or office filter answering instead of GitHub) on the first download after installing or upgrading. A copy much smaller than the list already on the device is now always ignored, and the jsDelivr mirror is tried next
+- Upgrading from 2.5.0 while both downloads fail keeps the list already on the device instead of going back to the copy that came with the extension
+- “Update now” could report success without downloading anything
+- While the main list can't be downloaded, extra lists are no longer downloaded again every few hours; they're refreshed weekly or when you save them
+- **Blur this on a site set to Off:** the image can now be revealed with a click and peeked at, and Alt+click blurs it again
+- **Panic** also removes the pages of tabs on *All media* sites, the pages a tab showed on a site before something there was blurred, and pages on other parts of the same site (`www.` and `m.`)
+- **Search keywords:**
+  - Persian, Arabic and Russian words match with their usual endings only, so “سکس” no longer removes “سکسکه” (hiccup), “سكس” “سكسونيا” (Saxony), nor “секс” “секстант”
+  - End a word with * to match any ending (“porn*”, “порно*”)
+  - Arabic prefixes و ف ب ل ک are recognised (“والسكس”, “بالسكس”, “للسكس”)
+  - Korean words work, including 2-syllable words and particles (“야동을”)
+  - Settings explains how words match
+- Site names “e621”, “modelhub”, “iafd” and “xcafe” were removed from the built-in list: they also name a food additive, a Hugging Face page, a conference and restaurants
+- In “Blur until checked”, a video whose frames can't be read is let go after two retries, like an image
+- While settings are locked, “Remove these now” uses only the saved words
+- When more than 200 words are entered, Settings says that only the first 200 are kept
+
 ## [2.5.1] — 2026-12-10
 
 ### Fixed

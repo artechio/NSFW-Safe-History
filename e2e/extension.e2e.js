@@ -141,7 +141,7 @@ async function launch() {
     };
     if (process.env.PW_CHROMIUM_PATH) options.executablePath = process.env.PW_CHROMIUM_PATH;
     context = await chromium.launchPersistentContext(userDataDir, options);
-    await context.route(/^https?:\/\/([a-z]+\.example\.com|www\.google\.com)\//, serve);
+    await context.route(/^https?:\/\/([a-z.]+\.example\.(com|net)|www\.google\.com)\//, serve);
     // The main list download gets the bundled copy, so tests never depend on the network.
     const bundled = fs.readFileSync(path.resolve(__dirname, '..', 'assets', 'blocklist.txt'), 'utf8');
     await context.route(/^https:\/\/raw\.githubusercontent\.com\//, route => route.fulfill({ contentType: 'text/plain', body: bundled }));
@@ -839,4 +839,154 @@ test('a blurred background box that later gets text and controls is unblurred', 
     await tab.waitForFunction(() => !document.getElementById('late').hasAttribute('data-nsfw-bg'), null, { timeout: 8000 });
     assert.equal(await filterValue(tab, '#late'), 'none');
     await tab.close();
+});
+
+// ---- 2.5.2 ----
+
+test('the popup filter toggle handles www. entries saved by older versions and on the list', async () => {
+    const ext = await extensionPage();
+    // A custom entry with www., as 2.5.0 saved it: turning the filter off removes it.
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: ['www.oldsite.example.org'], excludedSites: [] } });
+    let status = await send(ext, { action: 'SET_SITE_FILTER', hostname: 'www.oldsite.example.org', enabled: false });
+    assert.equal(status.filterActive, false);
+    let settings = await send(ext, { action: 'GET_SETTINGS' });
+    assert.ok(!settings.customDomains.some(site => site.includes('oldsite')), settings.customDomains.join());
+
+    // An exception with www.: turning the filter on removes it, so the site really is filtered.
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { excludedSites: ['www.oldsite.example.org'] } });
+    status = await send(ext, { action: 'SET_SITE_FILTER', hostname: 'www.oldsite.example.org', enabled: true });
+    assert.equal(status.filterActive, true);
+    settings = await send(ext, { action: 'GET_SETTINGS' });
+    assert.deepEqual(settings.excludedSites, []);
+    await send(ext, { action: 'SET_SITE_FILTER', hostname: 'www.oldsite.example.org', enabled: false });
+
+    // A site the adult list has only with www.: turning it off adds an exception that works.
+    const listed = await worker.evaluate(async () => {
+        const text = await (await fetch(chrome.runtime.getURL('assets/blocklist.txt'))).text();
+        const rows = new Set(text.split('\n').map(row => row.trim()));
+        return [...rows].find(row => /^www\.[a-z0-9-]+\.com$/.test(row) && !rows.has(row.slice(4)));
+    });
+    status = await send(ext, { action: 'SET_SITE_FILTER', hostname: listed, enabled: false });
+    assert.equal(status.filterActive, false, `${listed} is no longer filtered`);
+    status = await send(ext, { action: 'SET_SITE_FILTER', hostname: listed, enabled: true });
+    assert.equal(status.filterActive, true);
+    settings = await send(ext, { action: 'GET_SETTINGS' });
+    assert.deepEqual(settings.excludedSites, []);
+    assert.deepEqual(settings.customDomains.filter(site => site.includes('oldsite')), []);
+    await ext.close();
+});
+
+test('a block page instead of the list is ignored, even on the first download, and the mirror is tried', async () => {
+    const blockPage = route => route.fulfill({ contentType: 'text/plain', body: 'Access denied by policy v1.5\nContact it.example.net' });
+    const mirror = route => route.fulfill({ contentType: 'text/plain', body: BUNDLED() });
+    await context.route(GITHUB, blockPage);
+    await context.route(MIRROR, mirror);
+    const ext = await extensionPage();
+    try {
+        // As on a fresh install or right after the upgrade: no count from an earlier download.
+        await worker.evaluate(() => chrome.storage.local.remove('blocklistMainCount'));
+        const result = await send(ext, { action: 'UPDATE_BLOCKLIST' });
+        assert.ok(!result.status.main.error, result.status.main.error);
+        assert.ok(result.count > 1000, 'the block page was not used');
+    } finally {
+        await context.unroute(GITHUB, blockPage);
+        await context.unroute(MIRROR, mirror);
+    }
+    await ext.close();
+});
+
+test('upgrading with both downloads failing keeps the list already on the device', async () => {
+    const down = route => route.fulfill({ status: 503, body: 'down' });
+    await context.route(GITHUB, down);
+    await context.route(MIRROR, down);
+    const ext = await extensionPage();
+    try {
+        // 2.5.0 kept only the combined list: no main copy and no count yet.
+        await ext.evaluate(() => new Promise((resolve, reject) => {
+            const request = indexedDB.open('nsfw-safe-history', 1);
+            request.onsuccess = () => {
+                const db = request.result;
+                const tx = db.transaction('blocklist', 'readwrite');
+                tx.objectStore('blocklist').delete('main');
+                tx.oncomplete = () => { db.close(); resolve(); };
+                tx.onerror = () => reject(tx.error);
+            };
+        }));
+        await worker.evaluate(() => chrome.storage.local.remove('blocklistMainCount'));
+        await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: [FILTERED] } });
+        const result = await send(ext, { action: 'UPDATE_BLOCKLIST' });
+        assert.match(result.status.main.error, /503/);
+        assert.ok(result.status.main.kept > 1000);
+    } finally {
+        await context.unroute(GITHUB, down);
+        await context.unroute(MIRROR, down);
+    }
+    const fresh = await send(ext, { action: 'UPDATE_BLOCKLIST' });
+    assert.ok(!fresh.status.main.error);
+    await ext.close();
+});
+
+test('"Blur this" on a site set to Off: one click reveals it, Alt+click blurs it again', async () => {
+    const host = 'offblur.example.com';
+    const ext = await extensionPage();
+    await send(ext, { action: 'SET_SITE_BLUR_MODE', hostname: host, mode: 'never' });
+    const tab = await context.newPage();
+    await tab.goto(`https://${host}/plain.html?off`);
+    await tab.waitForTimeout(800);
+    assert.equal(await filterValue(tab, '#photo'), 'none');
+    await tab.click('#photo', { button: 'right' });
+    await worker.evaluate(async url => {
+        const [target] = (await chrome.tabs.query({})).filter(item => item.url === url);
+        await chrome.tabs.sendMessage(target.id, { action: 'REBLUR' }, { frameId: 0 });
+    }, `https://${host}/plain.html?off`);
+    await tab.waitForFunction(() => document.getElementById('photo').classList.contains('nsfw-blur'));
+    await tab.click('#photo');
+    assert.equal(await filterValue(tab, '#photo'), 'none', 'one click reveals it');
+    await tab.click('#photo', { modifiers: ['Alt'] });
+    assert.match(await filterValue(tab, '#photo'), /blur/, 'Alt+click blurs it again');
+    await send(ext, { action: 'SET_SITE_BLUR_MODE', hostname: host, mode: 'auto' });
+    await tab.close();
+    await ext.close();
+});
+
+test('panic removes the pages of an "All media" tab, and pages from before a tab was flagged', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { panicCloseFlagged: true } });
+    await send(ext, { action: 'SET_SITE_BLUR_MODE', hostname: 'allmedia.example.net', mode: 'always' });
+    const all = await context.newPage();
+    await all.goto('https://allmedia.example.net/plain.html?media-1');
+    await all.goto('https://allmedia.example.net/plain.html?media-2');
+    // Flagged on its second page, on a different host of the same site than the first.
+    const flagged = await context.newPage();
+    await flagged.goto(`https://www.${PLAIN}/plain.html?before-flag`);
+    await flagged.goto(`https://${PLAIN}/flagged.html?before-flag-2`);
+    await flagged.waitForFunction(() => document.getElementById('flagA').classList.contains('nsfw-blur'), null, { timeout: 15000 });
+    await flagged.waitForTimeout(500);
+    const result = await send(ext, { action: 'PANIC' });
+    assert.equal(result.ok, true);
+    assert.equal(all.isClosed(), true);
+    assert.equal(flagged.isClosed(), true);
+    const items = await ext.evaluate(() => chrome.history.search({ text: '', startTime: 0, maxResults: 500 }));
+    const left = items.map(item => item.url).filter(url => /media-|before-flag/.test(url));
+    assert.deepEqual(left, []);
+    await send(ext, { action: 'SET_SITE_BLUR_MODE', hostname: 'allmedia.example.net', mode: 'auto' });
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { panicCloseFlagged: false } });
+    await ext.close();
+});
+
+test('while locked, "Remove these now" uses only the saved words', async () => {
+    const ext = await extensionPage();
+    const tab = await context.newPage();
+    await tab.goto('https://www.google.com/search?q=narwhal+facts');
+    await tab.waitForTimeout(800);
+    await send(ext, { action: 'SET_PASSCODE', passcode: 'abcd' });
+    await send(ext, { action: 'LOCK' });
+    const removed = await send(ext, { action: 'CLEAN_SEARCHES_NOW', keywords: ['narwhal'] });
+    assert.equal(removed.deleted, 0);
+    const items = await ext.evaluate(() => chrome.history.search({ text: 'narwhal', startTime: 0, maxResults: 50 }));
+    assert.ok(items.length >= 1, 'nothing outside the saved words was removed');
+    await send(ext, { action: 'UNLOCK', passcode: 'abcd' });
+    await send(ext, { action: 'SET_PASSCODE', passcode: '' });
+    await tab.close();
+    await ext.close();
 });

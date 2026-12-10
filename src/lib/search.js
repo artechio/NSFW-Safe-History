@@ -31,9 +31,19 @@ const NOT_SITE_NAMES = new Set([
 
 // Scripts written without spaces between words: a keyword there is found anywhere in the text.
 const NO_SPACE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-// Scripts where words take prefixes and endings ("السكس", "سکسی", "порнофильмы"): a keyword
-// matches at the start of a word, after an optional Arabic "ال".
-const AFFIX_SCRIPT = /[\p{Script=Arabic}\p{Script=Cyrillic}\p{Script=Hebrew}]/u;
+// Scripts where words take prefixes and endings ("السكس", "سکسی", "секса"). A keyword matches
+// with the usual ones only, so "سکس" doesn't match "سکسکه" (hiccup) nor "секс" "секстант".
+// For anything longer, end the keyword with * ("порно*" matches "порнофильмы").
+const ARABIC_SCRIPT = /\p{Script=Arabic}/u;
+const CYRILLIC_SCRIPT = /\p{Script=Cyrillic}/u;
+const HEBREW_SCRIPT = /\p{Script=Hebrew}/u;
+const HANGUL_SCRIPT = /\p{Script=Hangul}/u;
+// Arabic "و ف ب ک ل" and "ال" before a word (after normalizeText, so ك is ک).
+const ARABIC_PREFIX = '(?:[وفبکل]?ال|لل|[وفبکل])?';
+// Persian and Arabic endings: plural, possessive, adjective and the indefinite ی.
+const ARABIC_SUFFIX = '(?:ی|ای|یی|ها|های|هایی|ان|ش|م|ت|مان|تان|شان|ه|هم|هن|ات|ون|ین|یه|یات|ا)?';
+// Korean particles after a noun (야동을, 야동이).
+const HANGUL_SUFFIX = '(?:을|를|이|가|은|는|도|의|에|로|으로|에서|만|과|와)?';
 
 // One form for text from any keyboard: NFKC, lower case, Arabic and Persian letters folded
 // (ك→ک, ي/ى→ی, ة→ه, أ/إ/آ→ا), no tatweel or vowel marks, the Persian half-space as a space,
@@ -102,12 +112,18 @@ function escapeRegExp(text) {
 const WORD_EDGE = '(?:^|[^\\p{L}\\p{N}])';
 const WORD_END = '(?=$|[^\\p{L}\\p{N}])';
 
-function keywordPattern(word) {
+function keywordPattern(keyword) {
+    // A trailing * matches any ending: "porn*" finds "porno" and "pornstar".
+    const open = keyword.endsWith('*');
+    const word = open ? keyword.replace(/\*+$/, '') : keyword;
     const text = escapeRegExp(word);
     if (NO_SPACE_SCRIPT.test(word)) return text;
-    if (AFFIX_SCRIPT.test(word)) return `${WORD_EDGE}(?:ال)?${text}`;
+    if (ARABIC_SCRIPT.test(word)) return `${WORD_EDGE}${ARABIC_PREFIX}${text}${open ? '' : `${ARABIC_SUFFIX}${WORD_END}`}`;
+    if (HEBREW_SCRIPT.test(word)) return `${WORD_EDGE}[והבלמשכ]{0,2}${text}${open ? '' : `\\p{L}{0,3}${WORD_END}`}`;
+    if (CYRILLIC_SCRIPT.test(word)) return `${WORD_EDGE}${text}${open ? '' : `\\p{L}{0,3}${WORD_END}`}`;
+    if (HANGUL_SCRIPT.test(word)) return `${WORD_EDGE}${text}${open ? '' : `${HANGUL_SUFFIX}${WORD_END}`}`;
     // Latin and others: whole words only, so "sex" doesn't match "Essex" nor "ass" "password".
-    return `${WORD_EDGE}${text}${WORD_END}`;
+    return `${WORD_EDGE}${text}${open ? '' : WORD_END}`;
 }
 
 function keywordMatcher(keywords) {
@@ -116,9 +132,11 @@ function keywordMatcher(keywords) {
     return new RegExp(words.map(keywordPattern).join('|'), 'u');
 }
 
-// Shortest keyword: 3 characters, or 2 in scripts where a word is often two characters (色情).
-function keywordLongEnough(word) {
-    return word.length >= (NO_SPACE_SCRIPT.test(word) ? 2 : 3);
+// Shortest keyword: 3 characters, or 2 in scripts where a word is often two characters (色情,
+// 야동). A trailing * doesn't count.
+function keywordLongEnough(keyword) {
+    const word = keyword.replace(/\*+$/, '');
+    return word.length >= (NO_SPACE_SCRIPT.test(word) || HANGUL_SCRIPT.test(word) ? 2 : 3);
 }
 
 function normalizeKeywords(values) {

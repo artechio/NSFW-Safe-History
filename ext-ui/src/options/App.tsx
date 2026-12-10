@@ -419,7 +419,9 @@ export function OptionsApp() {
       const dropped = patch.searchKeywords ? typed - (next.searchKeywords || []).length : 0
       if (dropped > 0)
         toast.warning(
-          `Settings saved, but ${dropped} ${dropped === 1 ? "word was" : "words were"} left out: too short (under 3 letters, or 2 in Chinese, Japanese or Thai), too long, or a repeat.`,
+          typed > 200
+            ? `Settings saved, but only the first 200 words are kept; ${dropped} ${dropped === 1 ? "was" : "were"} left out.`
+            : `Settings saved, but ${dropped} ${dropped === 1 ? "word was" : "words were"} left out: too short (under 3 letters, or 2 in Chinese, Japanese, Korean or Thai), too long, or a repeat.`,
         )
       else toast.success("Settings saved")
       // New list sources are downloaded straight away; show how they did.
@@ -435,8 +437,9 @@ export function OptionsApp() {
     setUpdatingList(true)
     try {
       const response = await updateBlocklist()
-      if (!response?.ok) throw new Error("update failed")
-      if (response.status) setListStatus(response.status)
+      // No status means nothing was downloaded.
+      if (!response?.ok || !response.status) throw new Error("update failed")
+      setListStatus(response.status)
       const failed = response.status
         ? Object.values(response.status.extras).filter((entry) => entry.error).length
         : 0
@@ -1198,9 +1201,11 @@ export function OptionsApp() {
               />
               <FieldDescription>
                 A search is removed when it names a filtered site or contains one of these words.
-                Works on Google, Bing, DuckDuckGo, Yahoo, Yandex, Ecosia, Brave, Startpage, Baidu,
-                Qwant, Kagi and Naver, and in YouTube and Reddit searches. Words are stored only on
-                this device.
+                Words match whole, with the usual endings; end one with * to match any ending (porn*
+                finds pornstar). In Chinese, Japanese and Thai a word is found anywhere, even inside
+                a longer word. Works on Google, Bing, DuckDuckGo, Yahoo, Yandex, Ecosia, Brave,
+                Startpage, Baidu, Qwant, Kagi and Naver, and in YouTube and Reddit searches. Words
+                are stored only on this device.
               </FieldDescription>
               <Button
                 variant="outline"

@@ -11,7 +11,7 @@ module.exports = [
     'spankbang', 'eporner', 'hqporner', 'txxx', 'hclips', 'upornia', 'porntrex', 'beeg',
     'porn300', 'pornone', '4tube', 'porndig', 'tnaflix', 'empflix', 'drtuber', 'nuvid',
     'sunporno', 'vporn', 'ixxx', 'keezmovies', 'extremetube', 'spankwire', 'thumbzilla', 'pornmd',
-    'youjizz', 'slutload', 'xtube', 'sexvid', 'analdin', 'perfectgirls', 'watchmygf', 'xcafe',
+    'youjizz', 'slutload', 'xtube', 'sexvid', 'analdin', 'perfectgirls', 'watchmygf',
     'porntube', 'pornhd', 'xxxbunker', 'porndoe', 'pornhat', 'hdzog', 'voyeurhit',
     'yespornplease', 'eroprofile', 'pornktube', 'porngo', 'pornovideos', 'xozilla', 'dinotube',
     'porn7', 'hdporn92', 'hotmovs', 'anyporn', 'sxyprn', 'shooshtime', 'efukt', 'erome',
@@ -22,18 +22,18 @@ module.exports = [
     'metart',
     // Creator and clip platforms
     'onlyfans', 'fansly', 'justforfans', 'loyalfans', 'fancentro', 'manyvids', 'clips4sale',
-    'iwantclips', 'modelhub', 'faphouse', 'redgifs', 'fapello', 'thothub', 'imagefap',
+    'iwantclips', 'faphouse', 'redgifs', 'fapello', 'thothub', 'imagefap',
     'pornpics', 'aznude', 'mrdeepfakes',
     // Cams and dating
     'chaturbate', 'stripchat', 'bongacams', 'livejasmin', 'cam4', 'camsoda', 'myfreecams',
     'jerkmate', 'camwhores', 'xlovecam', 'flirt4free', 'imlive', 'streamate', 'cam69',
     'adultfriendfinder',
     // Hentai, art boards and games
-    'rule34', 'gelbooru', 'e621', 'nhentai', 'hanime', 'hentaihaven', 'hentaigasm', 'fakku',
+    'rule34', 'gelbooru', 'nhentai', 'hanime', 'hentaihaven', 'hentaigasm', 'fakku',
     'nutaku', 'f95zone', 'pururin', '8muses', 'hentai2read', 'xbooru', 'sankakucomplex',
     'tsumino', 'doujins',
     // JAV
     'missav', 'javhd', 'javlibrary', 'jable', 'supjav', 'vjav',
     // Stories and directories
-    'literotica', 'freeones', 'babepedia', 'iafd', 'data18'
+    'literotica', 'freeones', 'babepedia', 'data18'
 ];

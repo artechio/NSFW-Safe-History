@@ -333,7 +333,19 @@ async function fetchExtraList(url) {
 const MAIN_KEY = 'main';
 const SOURCE_PREFIX = 'source:';
 
-async function fetchMainList() {
+// The last good main list: its own copy, or for an upgrade from 2.5.0 (which kept only the
+// combined list) that one, or else the copy that came with the extension.
+async function lastGoodMain() {
+    let main = await readDomains(MAIN_KEY).catch(() => []);
+    if (!main.length) main = await readDomains().catch(() => []);
+    if (!main.length) main = await loadBundledBlocklist();
+    return main;
+}
+
+// GitHub first, then the mirror. A copy less than half the size of the last good one is
+// treated as a failure (a block page from a school or office filter, a cut-off download), so
+// the mirror still gets its turn.
+async function fetchMainList(previousCount) {
     let lastError;
     for (const url of [BLOCKLIST_URL, BLOCKLIST_MIRROR_URL]) {
         try {
@@ -341,6 +353,7 @@ async function fetchMainList() {
             if (!response.ok) throw new Error(`The server answered ${response.status}`);
             const domains = parseHosts(await response.text());
             if (!domains.length) throw new Error('The list was empty');
+            if (!acceptBlocklist(domains, previousCount)) throw new Error('Ignored: the new list was less than half the size of the last one');
             return domains;
         } catch (error) {
             lastError = error;
@@ -353,26 +366,25 @@ async function fetchMainList() {
 // download fails (the main list falls back to the copy that came with the extension), so a
 // network hiccup never shrinks the list and the extra lists still apply when GitHub is down.
 // Returns domains: null only when nothing at all could be read.
-async function downloadBlocklists(extraUrls) {
+// refreshExtras: false to use the saved copies of extra lists fetched within the past week
+// (automatic retries while the main list is failing shouldn't download them every few hours).
+async function downloadBlocklists(extraUrls, { refreshExtras = true } = {}) {
     const status = { main: { at: Date.now() }, extras: {} };
     let main;
+    let previous = null;
     try {
-        main = await fetchMainList();
         const { blocklistMainCount = 0 } = await chrome.storage.local.get('blocklistMainCount');
-        if (!acceptBlocklist(main, blocklistMainCount)) {
-            main = null;
-            status.main.error = 'Ignored: the new list was less than half the size of the last one';
-        } else {
-            await writeDomains(main, MAIN_KEY);
-            await chrome.storage.local.set({ blocklistMainCount: main.length });
-            status.main.fresh = true;
-        }
+        // Before the first download in 2.5.1+, compare with the list already on the device.
+        if (!blocklistMainCount) previous = await lastGoodMain();
+        main = await fetchMainList(blocklistMainCount || previous.length);
+        await writeDomains(main, MAIN_KEY);
+        await chrome.storage.local.set({ blocklistMainCount: main.length });
+        status.main.fresh = true;
     } catch (error) {
         status.main.error = error.name === 'TimeoutError' ? 'Timed out' : (error.message || 'Download failed');
     }
     if (!main) {
-        main = await readDomains(MAIN_KEY).catch(() => []);
-        if (!main.length) main = await loadBundledBlocklist();
+        main = previous || await lastGoodMain();
         if (!main.length) return { domains: null, status };
         status.main.kept = main.length;
     }
@@ -382,6 +394,19 @@ async function downloadBlocklists(extraUrls) {
         const key = `${SOURCE_PREFIX}${url}`;
         let domains;
         const entry = { at: Date.now() };
+        if (!refreshExtras) {
+            domains = await readDomains(key).catch(() => []);
+            if (domains.length) {
+                entry.count = domains.length;
+                entry.saved = true;
+                status.extras[url] = entry;
+                for (const domain of domains) {
+                    if (combined.size >= MAX_BLOCKLIST_DOMAINS) break;
+                    combined.add(domain);
+                }
+                continue;
+            }
+        }
         try {
             domains = await fetchExtraList(url);
             await writeDomains(domains, key);
@@ -419,6 +444,8 @@ function updateBlocklist(force) {
         // new lists aren't left out until next week.
         return blocklistDownload.then(async result => {
             const settings = await getSettings();
+            // "Update now" that joined an automatic check which decided to skip still downloads.
+            if (force && result && result.skipped) return updateBlocklist(true);
             return sameList(settings.extraBlocklists, result && result.sources) ? result : updateBlocklist(true);
         });
     }
@@ -433,14 +460,17 @@ function updateBlocklist(force) {
         await chrome.storage.local.set({ blocklistAttemptAt: Date.now() });
         let sources;
         let result;
+        const { extrasFetchedAt = 0 } = await chrome.storage.local.get('extrasFetchedAt');
+        const refreshExtras = force || Date.now() - extrasFetchedAt > BLOCKLIST_INTERVAL_MS;
         // A few rounds at most: the lists may change again while one downloads.
         for (let round = 0; round < 3; round += 1) {
             sources = settings.extraBlocklists || [];
-            result = await downloadBlocklists(sources);
+            result = await downloadBlocklists(sources, { refreshExtras });
             settings = await getSettings();
             if (sameList(settings.extraBlocklists, sources)) break;
         }
         const { domains, status } = result;
+        if (refreshExtras) await chrome.storage.local.set({ extrasFetchedAt: Date.now() });
         let accepted = false;
         if (domains) {
             await writeDomains(domains);
@@ -711,34 +741,39 @@ async function cleanSiteHistory(hostname) {
     return deleted;
 }
 
+// The popup works on the site, so www.example.com and example.com are one choice. New entries
+// are saved without www.; entries saved with it (by 2.5.0 and earlier, or on the adult list)
+// are still found and changed.
 async function setSiteFilter(hostname, enabled) {
     await bootBlocklist();
-    const host = String(hostname || '').toLowerCase().replace(/^www\./, '');
-    if (!host) throw new Error('No site to filter');
+    const real = String(hostname || '').toLowerCase().replace(/\.$/, '');
+    const bare = real.replace(/^www\./, '');
+    if (!bare) throw new Error('No site to filter');
+    const forms = new Set([real, bare, `www.${bare}`]);
     const settings = await getSettings();
     const included = new Set(settings.customDomains);
-    const covers = site => hostMatches(host, new Set([site]));
-    // Parent entries count too: sub.example.com is covered by an exception or an addition
-    // for example.com, so the toggle has to look at those, not just the exact host.
+    const bareSet = new Set([bare]);
+    // An entry that covers this site (itself or a parent), or one for www. under it.
+    const touches = site => hostMatches(real, new Set([site])) || hostMatches(site, bareSet);
     let excluded = new Set(settings.excludedSites);
 
     if (enabled) {
-        excluded = new Set([...excluded].filter(site => !covers(site)));
-        if (!isInBlocklist(host) && !hostMatches(host, included)) included.add(host);
+        excluded = new Set([...excluded].filter(site => !touches(site)));
+        if (!isInBlocklist(real) && !hostMatches(real, included)) included.add(bare);
     } else {
-        included.delete(host);
-        if (isInBlocklist(host) || hostMatches(host, included)) excluded.add(host);
+        for (const form of forms) included.delete(form);
+        if (isInBlocklist(real) || isInBlocklist(`www.${bare}`) || hostMatches(real, included)) excluded.add(bare);
     }
 
     await saveSettings({ customDomains: [...included], excludedSites: [...excluded] });
     let deleted = 0;
     if (enabled && settings.enabled && settings.autoDeleteHistory) {
-        deleted = await cleanSiteHistory(host).catch(error => {
+        deleted = await cleanSiteHistory(bare).catch(error => {
             console.warn('Site history cleanup failed', error);
             return 0;
         });
     }
-    const status = await getSiteStatus(host, host);
+    const status = await getSiteStatus(real, real);
     return { ...status, deleted };
 }
 
@@ -789,11 +824,27 @@ function saveFlagged() {
 
 // Waits for the stored set first, so a worker that just woke up neither loses earlier flags
 // nor brings back one that was just cleared.
+// The pages each tab showed on its current site, kept in memory only, so a tab flagged on its
+// third page still has the first two removed by panic. Forgotten when the tab changes site.
+const recentPages = new Map();
+
+function notePage(tabId, url) {
+    if (!isWebUrl(url)) return;
+    const site = siteKey(hostnameOf(url));
+    const entry = recentPages.get(tabId);
+    if (!entry || entry.site !== site) recentPages.set(tabId, { site, urls: [url] });
+    else if (!entry.urls.includes(url)) entry.urls = [...entry.urls, url].slice(-MAX_FLAGGED_URLS);
+}
+
 async function flagTab(tabId, hostname, pageUrl) {
     await flaggedLoad;
     const entry = flaggedTabs.get(tabId);
-    if (entry && entry.host === hostname && (!pageUrl || entry.urls.includes(pageUrl))) return;
-    const next = entry && entry.host === hostname ? entry : { host: hostname || '', urls: [] };
+    // Same site, not the same host: www. and m. of one site share a trail.
+    const sameSite = entry && siteKey(entry.host) === siteKey(hostname);
+    if (sameSite && (!pageUrl || entry.urls.includes(pageUrl))) return;
+    const next = sameSite ? entry : { host: hostname || '', urls: [] };
+    const recent = recentPages.get(tabId);
+    if (!sameSite && recent && recent.site === siteKey(hostname)) next.urls = [...recent.urls];
     if (isWebUrl(pageUrl) && !next.urls.includes(pageUrl)) next.urls = [...next.urls, pageUrl].slice(-MAX_FLAGGED_URLS);
     flaggedTabs.set(tabId, next);
     await saveFlagged();
@@ -1437,7 +1488,8 @@ function handleMessage(message, sender, sendResponse) {
         case 'PREVIEW_SEARCH_CLEANUP':
             return respond(previewSearchCleanup(message.keywords), sendResponse);
         case 'CLEAN_SEARCHES_NOW':
-            return respond(previewSearchCleanup(message.keywords, { remove: true }), sendResponse);
+            // While locked, only the saved words can be used.
+            return respond(isLocked().then(locked => previewSearchCleanup(locked ? null : message.keywords, { remove: true })), sendResponse);
         case 'TEST_BLOCKLIST_URL':
             return respond(testBlocklistUrl(message.url), sendResponse);
         case 'LOCK':
@@ -1547,7 +1599,11 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (!changeInfo.url && changeInfo.status !== 'loading') return;
     updateBadge(tabId, tab.url).catch(() => {});
     if (!changeInfo.url) return;
+    notePage(tabId, changeInfo.url);
     unflagTab(tabId, changeInfo.url).catch(() => {});
+    // "All media" sites aren't checked by the model, so they're flagged here for panic.
+    const host = hostnameOf(changeInfo.url);
+    if (isWebUrl(changeInfo.url) && isAlwaysBlurred(host)) flagTab(tabId, host, changeInfo.url).catch(() => {});
     (async () => {
         await bootBlocklist();
         const settings = await getSettings();
@@ -1562,6 +1618,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 chrome.tabs.onRemoved.addListener(tabId => {
+    recentPages.delete(tabId);
     unflagTab(tabId).catch(() => {});
     takeSweep(tabId)
         .then(urls => sweepUrls(urls, { closed: true }))

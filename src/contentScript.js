@@ -193,8 +193,7 @@ function reblur(element) {
     delete element.dataset.nsfwChecked;
     delete element.dataset.nsfwSkip;
     // An explicit "Blur this" works even where blur is set to Off for the site.
-    const blurOn = Boolean(settings && settings.enabled && settings.blurEnabled) && !captchaFrame;
-    if (blurOn && !(siteWideBlur() && element.getRootNode() === document)) {
+    if (blurSwitchOn() && !(siteWideBlur() && element.getRootNode() === document)) {
         element.classList.remove('nsfw-blur');
         applyBlur(element);
     }
@@ -222,7 +221,7 @@ function endPeek() {
 }
 
 function onPointerDown(event) {
-    if (!filteringActive() || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    if (!blurSwitchOn() || (event.pointerType === 'mouse' && event.button !== 0)) return;
     const target = blurredTarget(event);
     if (!target) return;
     endPeek();
@@ -294,7 +293,7 @@ function onClick(event) {
         event.stopImmediatePropagation();
         return;
     }
-    if (!filteringActive() || event.button !== 0) return;
+    if (!blurSwitchOn() || event.button !== 0) return;
     if (event.altKey) {
         const media = mediaAt(event);
         if (media && media.dataset.nsfwRevealed === '1') {
@@ -477,6 +476,7 @@ async function watchVideo(video) {
     if (video.dataset.nsfwVideoCheck === '1') return;
     video.dataset.nsfwVideoCheck = '1';
     try {
+        let unreadable = 0;
         for (let attempt = 0; attempt <= MAX_VIDEO_RECHECKS; attempt += 1) {
             if (!video.isConnected || !filteringActive() || video.dataset.nsfwRevealed === '1') return;
             const verdict = await checkVideoFrames(video);
@@ -484,8 +484,18 @@ async function watchVideo(video) {
                 applyBlur(video);
                 return;
             }
-            // Unreadable video stays under the pending blur in "blur until checked" mode.
-            if (verdict === null) return;
+            if (verdict === null) {
+                // Frames that can't be read (another site's video, a failed check): tried twice
+                // more, then let go like an image, so "blur until checked" doesn't hold it for good.
+                unreadable += 1;
+                if (unreadable > MAX_RETRIES) {
+                    markChecked(video);
+                    return;
+                }
+                attempt -= 1;
+                await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS * unreadable));
+                continue;
+            }
             markChecked(video);
             if (video.paused || video.ended) return;
             await new Promise(resolve => setTimeout(resolve, videoRecheckDelayMs(attempt)));
@@ -750,6 +760,13 @@ function isCaptchaPage() {
         captchaPage = hostLooksLikeCaptcha(location.hostname) || (window !== window.top && urlLooksLikeCaptcha(location.href));
     }
     return captchaPage;
+}
+
+// Blur is switched on at all, even if this site is set to Off: media blurred by hand there
+// ("Blur this") still reveals with a click, peeks, and Alt+click blurs it again.
+function blurSwitchOn() {
+    if (captchaFrame || isCaptchaPage()) return false;
+    return Boolean(settings && settings.enabled && settings.blurEnabled);
 }
 
 function filteringActive() {

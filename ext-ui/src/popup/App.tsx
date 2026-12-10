@@ -258,7 +258,7 @@ export function PopupApp() {
       toast.success(
         closed > 0
           ? `Closed ${formatCount(closed)} ${closed === 1 ? "tab" : "tabs"} and cleaned recent history.`
-          : "No filtered tabs open. Today’s history is clean.",
+          : "No filtered tabs open. Recent history is clean.",
       )
     } catch {
       toast.error("Panic didn’t finish. Try again.")
