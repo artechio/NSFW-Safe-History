@@ -71,6 +71,23 @@ const PAGES = {
             // Lazy loaders set the background later, through style.
             setTimeout(() => { document.getElementById('lazy').style.backgroundImage = 'url(/img/big.png?lazy)'; }, 2500);
         </script>`),
+    // Images that can never be checked (test builds fail them on purpose), one in a shadow root.
+    '/stuck.html': page(`
+        <img id="stuck" src="https://cdn.example.com/img/e2e-error-a.png" width="300" height="300">
+        <div id="host"></div>
+        <script>
+            const shadow = document.getElementById('host').attachShadow({ mode: 'open' });
+            shadow.innerHTML = '<img id="shadowStuck" src="https://cdn.example.com/img/e2e-error-b.png" width="200" height="200">';
+        </script>`),
+    // A picture-like box that turns into a section with text and controls a moment later.
+    '/late.html': page(`
+        <div id="late" style="width:300px;height:300px;background-image:url(/img/big.png?late)"></div>
+        <script>
+            setTimeout(() => {
+                document.getElementById('late').insertAdjacentHTML('beforeend',
+                    '<p>Plenty of ordinary text arrives here a little later, as the page finishes loading its content.</p><button>Play</button>');
+            }, 1500);
+        </script>`),
     '/plain.html': page(`
         <img id="photo" src="/img/big.png" width="300" height="300">
         <img id="icon" src="/img/tiny.png" width="24" height="24">`)
@@ -96,6 +113,13 @@ async function serve(route) {
     }
     if (url.pathname === '/good-list.txt') {
         return route.fulfill({ contentType: 'text/plain', body: '# test list\n0.0.0.0 extralisted.example.com\n' });
+    }
+    if (url.pathname === '/good-list-2.txt') {
+        return route.fulfill({ contentType: 'text/plain', body: 'secondlisted.example.com\n' });
+    }
+    if (url.pathname === '/slow-list.txt') {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        return route.fulfill({ contentType: 'text/plain', body: 'slowlisted.example.com\n' });
     }
     if (url.pathname === '/list-page.html') {
         return route.fulfill({ contentType: 'text/html', body: page('<p>Domains: github.com example.org</p>') });
@@ -616,4 +640,203 @@ test('panic can always switch to the safe page', async () => {
         await chrome.tabs.remove(tabs.filter(tab => (tab.pendingUrl || tab.url) === url).map(tab => tab.id));
     }, safeUrl);
     await ext.close();
+});
+
+// ---- 2.5.1 ----
+
+const GITHUB = /^https:\/\/raw\.githubusercontent\.com\//;
+const MIRROR = /^https:\/\/cdn\.jsdelivr\.net\//;
+const BUNDLED = () => fs.readFileSync(path.resolve(__dirname, '..', 'assets', 'blocklist.txt'), 'utf8');
+
+async function idbKeys(ext) {
+    return ext.evaluate(() => new Promise((resolve, reject) => {
+        const request = indexedDB.open('nsfw-safe-history', 1);
+        request.onsuccess = () => {
+            const db = request.result;
+            const keys = db.transaction('blocklist').objectStore('blocklist').getAllKeys();
+            keys.onsuccess = () => { db.close(); resolve(keys.result); };
+            keys.onerror = () => reject(keys.error);
+        };
+        request.onerror = () => reject(request.error);
+    }));
+}
+
+test('the jsDelivr mirror is used when GitHub is down', async () => {
+    const down = route => route.fulfill({ status: 503, body: 'down' });
+    const mirror = route => route.fulfill({ contentType: 'text/plain', body: BUNDLED() });
+    await context.route(GITHUB, down);
+    await context.route(MIRROR, mirror);
+    try {
+        const ext = await extensionPage();
+        const result = await send(ext, { action: 'UPDATE_BLOCKLIST' });
+        assert.equal(result.ok, true);
+        assert.ok(!result.status.main.error, result.status.main.error);
+        assert.ok(result.count > 1000);
+        await ext.close();
+    } finally {
+        await context.unroute(GITHUB, down);
+        await context.unroute(MIRROR, mirror);
+    }
+});
+
+test('with the main list unreachable, extra lists still apply on top of its last good copy', async () => {
+    const down = route => route.fulfill({ status: 503, body: 'down' });
+    await context.route(GITHUB, down);
+    await context.route(MIRROR, down);
+    const ext = await extensionPage();
+    const good = 'https://lists.example.com/good-list-2.txt';
+    try {
+        await send(ext, { action: 'UPDATE_SETTINGS', settings: { extraBlocklists: [good] } });
+        const result = await send(ext, { action: 'UPDATE_BLOCKLIST' });
+        assert.equal(result.ok, true);
+        assert.match(result.status.main.error, /503/);
+        assert.ok(result.status.main.kept > 1000, 'the last good main list is kept');
+        assert.equal(result.status.extras[good].count, 1);
+        const explained = await send(ext, { action: 'EXPLAIN_SITE', hostname: 'secondlisted.example.com' });
+        assert.equal(explained.filtered, true, 'the extra list applies');
+    } finally {
+        await context.unroute(GITHUB, down);
+        await context.unroute(MIRROR, down);
+    }
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { extraBlocklists: [] } });
+    await send(ext, { action: 'UPDATE_BLOCKLIST' });
+    await ext.close();
+});
+
+test('a list source added while a download runs is downloaded too, and removed ones are forgotten', async () => {
+    const ext = await extensionPage();
+    const slow = 'https://lists.example.com/slow-list.txt';
+    const second = 'https://lists.example.com/good-list-2.txt';
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { extraBlocklists: [slow] } });
+    const first = send(ext, { action: 'UPDATE_BLOCKLIST' });
+    await ext.waitForTimeout(300);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { extraBlocklists: [slow, second] } });
+    await first;
+    const result = await send(ext, { action: 'UPDATE_BLOCKLIST' });
+    assert.equal(result.status.extras[second]?.count, 1, 'the source added mid-download was fetched');
+    let keys = await idbKeys(ext);
+    assert.ok(keys.includes(`source:${slow}`) && keys.includes(`source:${second}`), keys.join());
+    assert.ok(keys.includes('main'), 'the main list has its own last good copy');
+
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { extraBlocklists: [] } });
+    await send(ext, { action: 'UPDATE_BLOCKLIST' });
+    keys = await idbKeys(ext);
+    assert.ok(!keys.some(key => String(key).startsWith('source:')), `saved copies of removed sources are deleted: ${keys.join()}`);
+    const explained = await send(ext, { action: 'EXPLAIN_SITE', hostname: 'slowlisted.example.com' });
+    assert.equal(explained.filtered, false);
+    await ext.close();
+});
+
+test('panic removes every page a flagged tab showed on that site', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { panicCloseFlagged: true } });
+    const tab = await context.newPage();
+    await tab.goto(`https://${PLAIN}/flagged.html?trail`);
+    await tab.waitForFunction(() => document.getElementById('flagA').classList.contains('nsfw-blur'), null, { timeout: 15000 });
+    // Further pages on the same site, which have nothing blurred themselves.
+    await tab.goto(`https://${PLAIN}/plain.html?trail-1`);
+    await tab.goto(`https://${PLAIN}/plain.html?trail-2`);
+    await tab.waitForTimeout(500);
+    const result = await send(ext, { action: 'PANIC' });
+    assert.equal(result.ok, true);
+    assert.equal(tab.isClosed(), true);
+    const items = await ext.evaluate(() => chrome.history.search({ text: 'trail', startTime: 0, maxResults: 50 }));
+    assert.deepEqual(items.map(item => item.url), [], 'all of the tab\'s pages left history');
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { panicCloseFlagged: false } });
+    await ext.close();
+});
+
+test('five wrong passcodes make you wait, even for the right one', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'SET_PASSCODE', passcode: 'abcd' });
+    await send(ext, { action: 'LOCK' });
+    const tries = await Promise.all(Array.from({ length: 6 }, () => send(ext, { action: 'UNLOCK', passcode: 'nope' })));
+    assert.ok(tries.every(response => response.error));
+    assert.ok(tries.some(response => /Too many tries/.test(response.error)), 'parallel tries are counted one by one');
+    const right = await send(ext, { action: 'UNLOCK', passcode: 'abcd' });
+    assert.match(right.error, /Too many tries/);
+    // Clean up without waiting out the 30 seconds.
+    await worker.evaluate(async () => {
+        await chrome.storage.local.remove('lock');
+        await chrome.storage.session.remove(['unlock', 'unlockFailures']);
+    });
+    await ext.close();
+});
+
+test('a shorter "Lock again after" applies to an unlock already running', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { lockMinutes: 30 } });
+    let state = await send(ext, { action: 'SET_PASSCODE', passcode: 'abcd' });
+    assert.ok(state.until > Date.now() + 25 * 60000);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { lockMinutes: 1 } });
+    state = await send(ext, { action: 'GET_LOCK_STATE' });
+    assert.equal(state.locked, false);
+    assert.ok(state.until <= Date.now() + 61000, 'the running unlock got shorter');
+    await send(ext, { action: 'SET_PASSCODE', passcode: '' });
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { lockMinutes: 10 } });
+    await ext.close();
+});
+
+test('Persian and Arabic spellings of a keyword both match, and old searches can be removed now', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { cleanSearches: true, searchKeywords: ['کلمه‌آزمون'] } });
+    const tab = await context.newPage();
+    // Arabic kaf and yeh, and no zero-width joiner.
+    await tab.goto(`https://www.google.com/search?q=${encodeURIComponent('الكلمه آزمون جديد')}`);
+    await tab.goto('https://www.google.com/search?q=wombat+facts');
+    await tab.waitForTimeout(1500);
+    let items = await ext.evaluate(() => chrome.history.search({ text: '', startTime: 0, maxResults: 300 }));
+    assert.ok(!items.some(item => decodeURIComponent(item.url).includes('آزمون')), 'the Arabic spelling was removed');
+
+    // Searches from before the word was added stay until you remove them.
+    const preview = await send(ext, { action: 'PREVIEW_SEARCH_CLEANUP', keywords: ['wombat'] });
+    assert.ok(preview.count >= 1);
+    const removed = await send(ext, { action: 'CLEAN_SEARCHES_NOW', keywords: ['wombat'] });
+    assert.ok(removed.deleted >= 1);
+    items = await ext.evaluate(() => chrome.history.search({ text: 'wombat', startTime: 0, maxResults: 50 }));
+    assert.equal(items.length, 0);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { cleanSearches: false, searchKeywords: [] } });
+    await tab.close();
+    await ext.close();
+});
+
+test('filtering a www. site from the popup covers the whole site', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'SET_SITE_FILTER', hostname: 'www.wwwsite.example.org', enabled: true });
+    const settings = await send(ext, { action: 'GET_SETTINGS' });
+    assert.ok(settings.customDomains.includes('wwwsite.example.org'), settings.customDomains.join());
+    const explained = await send(ext, { action: 'EXPLAIN_SITE', hostname: 'wwwsite.example.org' });
+    assert.equal(explained.filtered, true);
+    await send(ext, { action: 'SET_SITE_FILTER', hostname: 'wwwsite.example.org', enabled: false });
+    const after = await send(ext, { action: 'GET_SETTINGS' });
+    assert.ok(!after.customDomains.includes('wwwsite.example.org'));
+    await ext.close();
+});
+
+test('"Blur until checked": a shadow-root image reveals with a click, and images that can\'t be checked are let go', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurUntilChecked: true } });
+    const tab = await context.newPage();
+    await tab.goto(`https://${PLAIN}/stuck.html`);
+    await tab.waitForFunction(() => document.documentElement.classList.contains('nsfw-strict'));
+    assert.match(await filterValue(tab, '#stuck'), /blur/);
+    const shadowFilter = () => tab.evaluate(() => getComputedStyle(document.getElementById('host').shadowRoot.getElementById('shadowStuck')).filter);
+    await tab.waitForFunction(() => getComputedStyle(document.getElementById('host').shadowRoot.getElementById('shadowStuck')).filter.includes('blur'));
+    await tab.locator('#shadowStuck').click();
+    assert.equal(await shadowFilter(), 'none', 'one click reveals it');
+    // Two retries (3 s, then 6 s), then it's let go rather than held back for good.
+    await tab.waitForFunction(() => document.getElementById('stuck').dataset.nsfwChecked === '1', null, { timeout: 25000 });
+    assert.equal(await filterValue(tab, '#stuck'), 'none');
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurUntilChecked: false } });
+    await tab.close();
+    await ext.close();
+});
+
+test('a blurred background box that later gets text and controls is unblurred', async () => {
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/late.html`);
+    await tab.waitForSelector('#late[data-nsfw-bg]', { timeout: 8000 });
+    await tab.waitForFunction(() => !document.getElementById('late').hasAttribute('data-nsfw-bg'), null, { timeout: 8000 });
+    assert.equal(await filterValue(tab, '#late'), 'none');
+    await tab.close();
 });

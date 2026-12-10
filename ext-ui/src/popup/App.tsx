@@ -60,7 +60,11 @@ function explanationLines(why: SiteExplanation): string[] {
     lines.push(
       why.history
         ? "Visits are removed from history as you browse."
-        : "Automatic removal is off; use Remove matching visits.",
+        : why.pausedUntil
+          ? `Paused until ${new Date(why.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, so visits stay for now.`
+          : why.enabled === false
+            ? "The extension is off, so visits stay in your history."
+            : "Automatic removal is off; use Remove matching visits.",
     )
   const blur: Record<string, string> = {
     extension: "The extension is off, so nothing is blurred.",
@@ -253,7 +257,7 @@ export function PopupApp() {
       const closed = Number(response.closed) || 0
       toast.success(
         closed > 0
-          ? `Closed ${formatCount(closed)} ${closed === 1 ? "tab" : "tabs"} and cleaned today’s history.`
+          ? `Closed ${formatCount(closed)} ${closed === 1 ? "tab" : "tabs"} and cleaned recent history.`
           : "No filtered tabs open. Today’s history is clean.",
       )
     } catch {
@@ -602,7 +606,7 @@ export function PopupApp() {
           className="w-full"
           disabled={panicking || loading}
           onClick={onPanic}
-          title="Close every filtered tab and clean today’s history"
+          title="Close every filtered tab and clean the last 24 hours of history"
         >
           {panicking ? (
             <HugeiconsIcon icon={Loading03Icon} data-icon="inline-start" className="animate-spin" />

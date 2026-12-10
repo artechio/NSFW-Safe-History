@@ -30,7 +30,7 @@
 - **Cleans up past visits** from today, this week, this month, or all time.
 - **Blurs NSFW images and videos.** A small MobileNet model runs inside the browser to classify them. Pixels never leave your machine.
 - **You decide which sites count.** Add sites to filter, or make exceptions to the list, in one click from the popup.
-- **Panic button.** One click or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> closes every filtered tab and cleans today's history.
+- **Panic button.** One click or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> closes every filtered tab and cleans the last 24 hours of history.
 
 Works in Microsoft Edge (desktop and Android), Chrome, Brave, Opera, Vivaldi and other Chromium browsers (Manifest V3).
 
@@ -78,8 +78,8 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 - **Removal stats:** the popup shows how many visits were removed today and in total. The numbers are kept only on this device.
 - **Toolbar badge:** a small dot shows that the current tab is filtered, without naming why. `OFF` shows while the extension is paused. You can hide the dot and the counts.
 - **Clean-up on close:** when a filtered tab closes or moves on, its visits are removed again. You can also clear that site's cache, or everything including sign-in.
-- **Panic:** closes all filtered tabs and removes today's matching visits. A window that would close gets a blank tab, or a page you choose. It can also close tabs where something was blurred, mute tabs playing sound, and always switch to your safe page. It works even while the extension is paused.
-- **Search cleanup** (optional): searches naming a filtered site, or containing words you choose, are removed from history on the major search engines and in YouTube and Reddit searches. A preview shows what would go before you turn it on.
+- **Panic:** closes all filtered tabs and removes matching visits from the last 24 hours. A window that would close gets a blank tab, or a page you choose. It can also close tabs where something was blurred, mute tabs playing sound, and always switch to your safe page. It works even while the extension is paused.
+- **Search cleanup** (optional): searches naming a filtered site, or containing words you choose, are removed from history on the major search engines and in YouTube and Reddit searches. A preview shows what would go before you turn it on, and can remove older matching searches at once. Keywords work in any language, including Persian and Arabic spellings.
 - **Right-click menu:** filter this site, turn blur off for this site, or panic. You can hide it in Settings.
 
 ### Privacy options
@@ -104,7 +104,7 @@ On Edge for Android the popup opens as a full-width sheet.
 - **Blur strength** (5–40 px) and **detection threshold** (0.50–0.95).
 - **Additional sites to filter:** sites that aren't on the list but should be treated as if they were.
 - **Exceptions:** sites on the list that you want left alone.
-- **More list sources:** up to 5 extra https domain lists, downloaded with the main list. Each can be tested first, and Settings shows how many domains each one gave or why it failed.
+- **More list sources:** up to 5 extra https domain lists, downloaded when you save and with the main list after that. Each can be tested first, and Settings shows how many domains each one gave or why it failed.
 - **Backup:** export your switches and site lists to JSON and import them on another browser. History is never included.
 - **Captcha-safe:** reCAPTCHA, hCaptcha, Cloudflare Turnstile and similar challenges are never blurred.
 
@@ -115,7 +115,7 @@ On Edge for Android the popup opens as a full-width sheet.
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> | Turn media blur on or off |
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | Filter or stop filtering the current site |
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> | Remove today's matching visits |
-| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> | Panic: close filtered tabs and clean today's history |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> | Panic: close filtered tabs and clean the last 24 hours of history |
 
 "Turn blur on or off for this site" has no default key; you can set one.
 
@@ -127,7 +127,7 @@ To change them, open **Settings → Keyboard shortcuts → Change shortcuts**, o
 - **Classification is local.** It runs in an offscreen extension page using [nsfwjs](https://github.com/infinitered/nsfwjs) and TensorFlow.js. The model ships inside the extension.
 - **Settings stay on this device.** They are not synced to your browser account, and web pages can't read them.
 - **To classify an image,** same-site images are read in the page. Others may be fetched again from the site that served them, without cookies. With Data Saver on, they aren't fetched again.
-- **One request of its own:** the weekly download of the public [Steven Black porn-only hosts list](https://github.com/StevenBlack/hosts). No user data is sent with it.
+- **One request of its own:** the weekly download of the public [Steven Black porn-only hosts list](https://github.com/StevenBlack/hosts), from GitHub or, if that fails, its jsDelivr mirror. No user data is sent with it.
 - **No accounts, no analytics, no ads.**
 
 See the full [privacy policy](PRIVACY.md).

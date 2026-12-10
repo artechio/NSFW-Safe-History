@@ -128,6 +128,8 @@ export type SiteExplanation = {
   neverEntry?: string
   allEntry?: string
   history?: boolean
+  enabled?: boolean
+  pausedUntil?: number
   blur?: "off" | "all" | "detected"
   blurReason?: string
   error?: string
@@ -345,4 +347,11 @@ export function getActivePage(): Promise<ActivePage> {
 
 export function getActiveHostname(): Promise<string> {
   return getActivePage().then((page) => page.hostname)
+}
+
+export function cleanSearchesNow(keywords: string[]) {
+  return sendMessage<{ count: number; deleted: number; days: number; error?: string }>({
+    action: "CLEAN_SEARCHES_NOW",
+    keywords,
+  })
 }

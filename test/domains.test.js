@@ -56,11 +56,11 @@ test('parseDomainList takes plain lists and hosts files, and refuses web pages',
 
 test('acceptBlocklist ignores a list that shrank by more than half', () => {
     const big = Array.from({ length: 2000 }, (_, i) => `d${i}.example`);
-    assert.equal(acceptBlocklist(big.slice(0, 900), 2000, false), false);
-    assert.equal(acceptBlocklist(big.slice(0, 1200), 2000, false), true);
-    assert.equal(acceptBlocklist(big.slice(0, 900), 2000, true), true, 'you changed the sources');
-    assert.equal(acceptBlocklist(big.slice(0, 10), 500, false), true, 'tiny previous list');
-    assert.equal(acceptBlocklist([], 0, true), false);
+    assert.equal(acceptBlocklist(big.slice(0, 900), 2000), false);
+    assert.equal(acceptBlocklist(big.slice(0, 1200), 2000), true);
+    assert.equal(acceptBlocklist(big.slice(0, 10), 500), true, 'tiny previous list');
+    assert.equal(acceptBlocklist(big.slice(0, 10), 0), true, 'no previous count');
+    assert.equal(acceptBlocklist([], 0), false);
 });
 
 test('matchingEntry names the list entry that covers a host', () => {

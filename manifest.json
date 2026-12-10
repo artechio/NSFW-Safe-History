@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "NSFW Safe History",
-    "version": "2.5.0",
+    "version": "2.5.1",
     "description": "Clear adult sites from browsing history on visit and blur NSFW images on-device — no upload",
     "permissions": [
         "storage",
@@ -53,7 +53,7 @@
         },
         "panic": {
             "suggested_key": { "default": "Alt+Shift+X" },
-            "description": "Panic: close filtered tabs and clean today's history"
+            "description": "Panic: close filtered tabs and clean recent history"
         },
         "toggle-site-blur": {
             "description": "Turn blur on or off for the current site"

@@ -2,6 +2,21 @@
 
 All notable changes to NSFW Safe History are documented here.
 
+## [2.5.1] — 2026-12-10
+
+### Fixed
+- **Search cleanup removed ordinary searches, and missed real ones.** Site names now come from a hand-checked list of about 140 well-known adult sites, not from the domain list. “naked mole rat”, “xxxl shirt”, “squirt gun” or “sexto grado” are no longer removed; “onlyfans creator”, “redgifs” and “fansly” now are. A test runs 175 everyday searches and 44 adult ones
+- **Keywords in Persian, Arabic, Russian, Chinese, Japanese and Thai now work.** Persian and Arabic spellings match each other (ک/ك, ی/ي), and the zero-width non-joiner and “ال” are handled. In Chinese, Japanese and Thai, 2-character words are allowed and match inside longer text. Settings tells you when a word was left out (too short, too long or a repeat)
+- **Panic** now covers the last 24 hours instead of “today”, so a visit from just before midnight isn't missed. It cleans up even while paused or with automatic removal off, closes tabs before anything else, and a tab that closed in the meantime no longer stops it. With “close tabs with blurred media” on, every page such a tab showed on that site is removed from history, not only the last one
+- **The adult-site list keeps working when GitHub is down:** it's fetched from a jsDelivr mirror instead, and if both fail, the last good copy is used and your extra lists still apply. A list source added while a download is running is downloaded too, saved copies of removed sources are deleted, and a broken main list (less than half its usual size) is ignored even when you've just changed your sources
+- **Search preview:** “Remove these now” removes the matching searches from the last 30 days. Examples are hidden until you ask for them, and the wording now says that turning cleanup on only affects new searches
+- **Passcode:** a shorter “Lock again after” applies to an unlock already running, the Settings page locks right when the time is up, and on browsers without session storage the wait after 5 wrong tries survives a restart of the extension
+- **Blur until checked:** images that can't be checked are let go after two retries (before, they could stay blurred); a click reveals an image inside a web component; and turning blur back on for one image (Alt+click) works on sites set to *Off*
+- **Background images:** a box that later gets text or buttons is unblurred, and a box whose background is removed is checked again. Style changes are watched only on sites where every image is blurred
+- Filtering `www.example.com` from the popup now filters `example.com`
+- “Why?” says when the extension is off or paused, instead of “Automatic removal is off”
+- New list sources are downloaded as soon as you save, and the test results clear when you edit the links
+
 ## [2.5.0] — 2026-12-10
 
 ### Added
