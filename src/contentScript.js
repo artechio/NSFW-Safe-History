@@ -334,6 +334,8 @@ function paint(key, nsfw) {
     elementsByKey.delete(key);
     if (!elements) return;
     elements.forEach(element => {
+        // The model's verdict replaces a blur made by hand.
+        delete element.dataset.nsfwManual;
         if (nsfw) {
             applyBlur(element);
         } else {
@@ -834,6 +836,7 @@ function onMutations(mutations) {
             delete target.dataset.nsfwSkip;
             delete target.dataset.nsfwWatch;
             delete target.dataset.nsfwChecked;
+            delete target.dataset.nsfwManual;
             captchaCache.delete(target);
             observer.unobserve(target);
             clearBlur(target);

@@ -57,7 +57,7 @@ test('full domains on the list count; hyphenated site names count', () => {
 });
 
 // A few hundred everyday searches, including words that are also parts of listed domains.
-const ORDINARY = `طرز تهیه کسکس|e621 side effects|huggingface modelhub|iafd conference|xcafe menu|درمان سکسکه|wordpress themes|github actions|camera reviews|german lessons|tumblr dark mode|facebook login
+const ORDINARY = `طرز تهیه کسکس|분야동향 보고서|e621 side effects|huggingface modelhub|iafd conference|xcafe menu|درمان سکسکه|wordpress themes|github actions|camera reviews|german lessons|tumblr dark mode|facebook login
 tiktok trends|private browsing|online shopping|angela merkel|granny square crochet|area51 news|brunette hair
 boyfriend gift|hamster cage|essex weather|password reset|big boss|amateur radio|videos of cats|leaked trailer
 mature trees|teen vogue|gay pride parade|strip steak|weather today|naked mole rat|the naked gun
@@ -119,6 +119,9 @@ test('keywords: whole words in Latin, inside words for scripts without spaces', 
     assert.equal(queryLooksFiltered('pornstar list', { keywords: normalizeKeywords(['porn*']) }), true, 'trailing * matches any ending');
     assert.equal(queryLooksFiltered('pornstar list', { keywords: normalizeKeywords(['porn']) }), false);
     assert.equal(queryLooksFiltered('무료야동', { keywords: normalizeKeywords(['야동']) }), true, 'Korean compounds');
+    assert.equal(queryLooksFiltered('야동사이트', { keywords: normalizeKeywords(['야동']) }), true, 'Korean: at the start of a word');
+    assert.equal(queryLooksFiltered('분야동향 보고서', { keywords: normalizeKeywords(['야동']) }), false, 'Korean: not inside an unrelated word');
+    assert.equal(queryLooksFiltered('सेक्सी वीडियो', { keywords: normalizeKeywords(['सेक्स']) }), true, 'Hindi: a vowel sign may follow');
     assert.equal(queryLooksFiltered('कामुक', { keywords: normalizeKeywords(['काम']) }), false, 'combining marks belong to the word');
     assert.equal(queryLooksFiltered('طرز تهیه کسکس', { keywords: normalizeKeywords(['سکس']) }), false, 'couscous is not a match');
     assert.deepEqual(normalizeKeywords(['porn*', 'porn**', '*', `${'x'.repeat(70)}*`]), ['porn*', `${'x'.repeat(60)}*`]);
@@ -151,3 +154,4 @@ test('normalizeKeywords keeps 2-character words only where they make sense, and 
     assert.deepEqual(rejectedKeywords(['ab', 'ok word', '色', '', 'ab*', '야동']), ['ab', '色', 'ab*']);
     assert.equal(normalizeText('ﻙ ي ى ة'), 'ک ی ی ه');
 });
+
