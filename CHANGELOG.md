@@ -2,6 +2,16 @@
 
 All notable changes to NSFW Safe History are documented here.
 
+## [2.5.0] — 2026-12-10
+
+### Added
+- **“Why?” in the popup**: one tap shows which rule applies to the current site: the adult-list entry or your own entry that matched, an exception, the site's blur mode, or the on-device check
+- **Search cleanup preview** (Settings → Search cleanup): shows how many searches from the last 30 days would be removed, with examples, before you turn it on. It removes nothing, and it uses the words you've typed even before you save them
+- **Test list links** (Settings → Adult-site list): checks each extra source and shows how many domains it holds, or what's wrong with it, without saving anything
+- **Recovery code for the passcode**: shown once when you set or change the passcode. If you forget the passcode, the code removes it from the lock screen; your settings stay. Passcodes set in 2.4 get a code the next time you change them
+- **Lock again after 1, 5, 10 or 30 minutes** (Settings → Passcode)
+- **Panic: always switch to the safe page**: opens your safe page (or a new tab) in front, even when the window has other tabs left
+
 ## [2.4.1] — 2026-12-10
 
 ### Fixed

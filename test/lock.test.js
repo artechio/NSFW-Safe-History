@@ -22,3 +22,15 @@ test('too many wrong tries need a cooldown', () => {
     assert.equal(attemptAllowed({ failures: MAX_ATTEMPTS, lastFailure: now }, now + 1000), false);
     assert.equal(attemptAllowed({ failures: MAX_ATTEMPTS, lastFailure: now }, now + COOLDOWN_MS), true);
 });
+
+test('recovery codes are readable, accepted in any typing, and only the right one works', async () => {
+    const { createRecoveryCode, normalizeRecoveryCode, createRecovery, checkRecoveryCode } = require('../src/lib/lock');
+    const code = createRecoveryCode();
+    assert.match(code, /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    assert.equal(normalizeRecoveryCode(code.toLowerCase().replace(/-/g, ' ')), code);
+    assert.equal(normalizeRecoveryCode('short'), '');
+    const lock = { recovery: await createRecovery(code) };
+    assert.equal(await checkRecoveryCode(lock, code.replace(/-/g, '')), true);
+    assert.equal(await checkRecoveryCode(lock, createRecoveryCode()), false);
+    assert.equal(await checkRecoveryCode({}, code), false, 'older locks have no code');
+});

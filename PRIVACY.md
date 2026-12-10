@@ -12,7 +12,7 @@ NSFW Safe History cleans adult sites from browsing history and blurs NSFW images
 - **Site data (optional).** If you choose to clear a filtered site's cache or data when its tab closes, the browser asks for the browsing-data permission. Only that site's data is removed.
 - **Removal counts.** The number of visits removed (today and in total) is stored only in local extension storage on this device. It never includes which sites were removed.
 - **Search keywords (optional).** If you turn on search cleanup, search result pages in your history are checked against filtered sites and the words you entered. The words are stored only on this device.
-- **Passcode (optional).** If you set a passcode, only a salted hash of it is stored on this device. The passcode itself is never stored or sent.
+- **Passcode (optional).** If you set a passcode, only a salted hash of it, and of its recovery code, is stored on this device. Neither the passcode nor the recovery code is ever stored or sent.
 - **Settings backups.** Exporting settings saves a JSON file of your switches and site lists to your computer. It contains no history.
 
 ## What leaves your device

@@ -113,3 +113,11 @@ test('2.4 settings keep only safe URLs and clean lists', () => {
     assert.deepEqual(s.alwaysBlurSites, ['reddit.com']);
     assert.equal(normalizeSettings({ panicSafeUrl: 'https://news.example.com/' }).panicSafeUrl, 'https://news.example.com/');
 });
+
+test('lock time accepts the offered choices only; panic safe-page switch is off by default', () => {
+    assert.equal(normalizeSettings({}).lockMinutes, 10);
+    assert.equal(normalizeSettings({ lockMinutes: 30 }).lockMinutes, 30);
+    assert.equal(normalizeSettings({ lockMinutes: 7 }).lockMinutes, 10);
+    assert.equal(normalizeSettings({}).panicShowSafe, false);
+    assert.equal(normalizeSettings({ panicShowSafe: true }).panicShowSafe, true);
+});

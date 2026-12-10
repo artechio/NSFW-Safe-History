@@ -1,13 +1,13 @@
-const { parseHosts, parseDomainList, acceptBlocklist, hostMatches, isExcluded, siteKey, BLOCKLIST_URL, BLOCKLIST_INTERVAL_MS } = require('./lib/domains');
-const { SETTINGS_KEY, SNOOZE_MS, normalizeSettings, historyScanStart, normalizeCleanRange, blurSettingsChanged, needsContentScript } = require('./lib/settings');
+const { parseHosts, parseDomainList, acceptBlocklist, hostMatches, matchingEntry, isExcluded, siteKey, BLOCKLIST_URL, BLOCKLIST_INTERVAL_MS } = require('./lib/domains');
+const { SETTINGS_KEY, SNOOZE_MS, normalizeWebUrl, normalizeSettings, historyScanStart, normalizeCleanRange, blurSettingsChanged, needsContentScript } = require('./lib/settings');
 const { isNsfwPrediction } = require('./lib/scores');
 const { readDomains, writeDomains } = require('./lib/blocklistDb');
 const { hostLooksLikeCaptcha, urlLooksLikeCaptcha } = require('./lib/captcha');
 const { LruCache } = require('./lib/lru');
 const { exportSettings, parseBackup } = require('./lib/backup');
 const { STATS_KEY, normalizeStats, addRemoved } = require('./lib/stats');
-const { searchQuery, buildLabelSet, buildCustomLabelSet, keywordMatcher, queryLooksFiltered } = require('./lib/search');
-const { createLock, checkPasscode, attemptAllowed, UNLOCK_MS } = require('./lib/lock');
+const { searchQuery, buildLabelSet, buildCustomLabelSet, keywordMatcher, normalizeKeywords, queryLooksFiltered } = require('./lib/search');
+const { createLock, checkPasscode, attemptAllowed, createRecoveryCode, createRecovery, checkRecoveryCode } = require('./lib/lock');
 
 const MAX_CONCURRENT = 2;
 const CLASSIFY_TIMEOUT_MS = 25000;
@@ -191,14 +191,14 @@ function urlIsProtected(url, settings) {
 }
 
 // A search results page whose query names a filtered site (or one of your keywords).
-function isFilteredSearch(url, settings) {
+function isFilteredSearch(url, settings, keywords = keywordRegex) {
     if (!settings.cleanSearches) return false;
     const query = searchQuery(url);
     if (!query) return false;
     const domains = { has: domain => domainSet.has(domain) || customSet.has(domain) };
     const siteLabels = getBlocklistLabels();
     const labels = { has: label => siteLabels.has(label) || customLabels.has(label) };
-    return queryLooksFiltered(query, { domains, labels, keywords: keywordRegex });
+    return queryLooksFiltered(query, { domains, labels, keywords });
 }
 
 function shouldCleanHistoryItem(item, settings) {
@@ -747,6 +747,84 @@ async function unflagTab(tabId, newUrl) {
     await saveFlagged();
 }
 
+// ---- Explanations and previews (Settings and popup only) ----
+
+// Why the current site is (or isn't) filtered and blurred, rule by rule. Nothing here is
+// stored; it's worked out when the popup asks.
+async function explainSite(hostname) {
+    await bootBlocklist();
+    const settings = await getSettings();
+    const host = String(hostname || '').toLowerCase();
+    if (!host) return { host: '' };
+    const listEntry = matchingEntry(host, domainSet);
+    const customEntry = matchingEntry(host, customSet);
+    const exceptionEntry = matchingEntry(host, new Set(settings.excludedSites));
+    const neverEntry = matchingEntry(host, blurOffSet);
+    const allEntry = matchingEntry(host, alwaysBlurSet);
+    const filtered = Boolean(listEntry || customEntry) && !exceptionEntry;
+    let blur = 'off';
+    let blurReason = !settings.enabled ? 'extension' : !settings.blurEnabled ? 'switch' : '';
+    if (!blurReason) {
+        if (neverEntry) blurReason = 'never';
+        else if (filtered) [blur, blurReason] = ['all', 'filtered'];
+        else if (allEntry) [blur, blurReason] = ['all', 'allMedia'];
+        else if (chrome.offscreen) [blur, blurReason] = ['detected', settings.blurUntilChecked ? 'untilChecked' : 'model'];
+        else blurReason = 'noModel';
+    }
+    return {
+        host,
+        filtered,
+        listEntry,
+        customEntry,
+        exceptionEntry,
+        neverEntry,
+        allEntry,
+        history: filtered && settings.enabled && settings.autoDeleteHistory,
+        blur,
+        blurReason
+    };
+}
+
+const PREVIEW_DAYS = 30;
+const PREVIEW_SAMPLES = 8;
+
+// What search cleanup would remove from the last 30 days, before you turn it on. Uses the
+// keywords typed in Settings even if they aren't saved yet.
+async function previewSearchCleanup(keywords) {
+    await bootBlocklist();
+    const settings = await getSettings();
+    const trial = { ...settings, cleanSearches: true, searchKeywords: normalizeKeywords(keywords || settings.searchKeywords) };
+    const trialRegex = keywordMatcher(trial.searchKeywords);
+    {
+        const items = await chrome.history.search({ text: '', startTime: Date.now() - PREVIEW_DAYS * 86400000, maxResults: 100000 });
+        const queries = [];
+        const seen = new Set();
+        let count = 0;
+        for (const item of items || []) {
+            if (!item.url || urlIsProtected(item.url, settings) || !isFilteredSearch(item.url, trial, trialRegex)) continue;
+            count += 1;
+            const query = searchQuery(item.url);
+            if (queries.length < PREVIEW_SAMPLES && !seen.has(query)) {
+                seen.add(query);
+                queries.push(query);
+            }
+        }
+        return { count, queries, days: PREVIEW_DAYS };
+    }
+}
+
+// Downloads a list source once to show what it holds, without saving or using it.
+async function testBlocklistUrl(url) {
+    const target = normalizeWebUrl(url);
+    if (!target.startsWith('https:')) return { ok: false, error: 'Use an https link' };
+    try {
+        const domains = await fetchExtraList(target);
+        return { ok: true, count: domains.length, sample: domains.slice(0, 5) };
+    } catch (error) {
+        return { ok: false, error: error.name === 'TimeoutError' ? 'Timed out' : (error.message || 'Download failed') };
+    }
+}
+
 // ---- Passcode lock ----
 
 async function readLock() {
@@ -770,28 +848,43 @@ async function getLockState() {
     const lock = await readLock();
     const state = await unlockState();
     const unlocked = Boolean(lock) && state.until > Date.now();
-    return { enabled: Boolean(lock), locked: Boolean(lock) && !unlocked, until: unlocked ? state.until : 0 };
+    // recovery: false for locks set before 2.5, which have no recovery code yet.
+    return { enabled: Boolean(lock), locked: Boolean(lock) && !unlocked, until: unlocked ? state.until : 0, recovery: Boolean(lock && lock.recovery) };
 }
 
 let unlockQueue = Promise.resolve();
 
+// How long settings stay open after the passcode (Settings → Passcode → Lock again after).
+async function unlockWindowMs() {
+    const settings = await getSettings();
+    return settings.lockMinutes * 60 * 1000;
+}
+
 // One attempt at a time, so parallel messages can't get round the wait after 5 wrong tries.
-function unlock(passcode) {
-    const attempt = unlockQueue.then(() => tryUnlock(passcode));
+// recovery: true when the typed text is the recovery code instead of the passcode.
+function unlock(passcode, { recovery = false } = {}) {
+    const attempt = unlockQueue.then(() => tryUnlock(passcode, recovery));
     unlockQueue = attempt.catch(() => {});
     return attempt;
 }
 
-async function tryUnlock(passcode) {
+async function tryUnlock(passcode, recovery) {
     const lock = await readLock();
     if (!lock) return getLockState();
     const state = await unlockState();
     if (!attemptAllowed(state)) throw new Error('Too many tries. Wait 30 seconds.');
-    if (!(await checkPasscode(lock, passcode))) {
+    const ok = recovery ? await checkRecoveryCode(lock, passcode) : await checkPasscode(lock, passcode);
+    if (!ok) {
         await sessionStore.set({ unlock: { failures: (state.failures || 0) + 1, lastFailure: Date.now() } });
-        throw new Error('Wrong passcode');
+        throw new Error(recovery ? 'Wrong recovery code' : 'Wrong passcode');
     }
-    await sessionStore.set({ unlock: { until: Date.now() + UNLOCK_MS } });
+    if (recovery) {
+        // The code is for a forgotten passcode: it removes the lock; settings stay as they are.
+        await chrome.storage.local.remove('lock');
+        await sessionStore.remove('unlock');
+        return { ...(await getLockState()), recovered: true };
+    }
+    await sessionStore.set({ unlock: { until: Date.now() + await unlockWindowMs() } });
     return getLockState();
 }
 
@@ -807,9 +900,12 @@ async function setPasscode(passcode) {
         await sessionStore.remove('unlock');
         return getLockState();
     }
-    await chrome.storage.local.set({ lock: await createLock(passcode) });
-    await sessionStore.set({ unlock: { until: Date.now() + UNLOCK_MS } });
-    return getLockState();
+    // A new recovery code each time; it's returned once, to be shown once, and only its hash
+    // is kept.
+    const recoveryCode = createRecoveryCode();
+    await chrome.storage.local.set({ lock: { ...(await createLock(passcode)), recovery: await createRecovery(recoveryCode) } });
+    await sessionStore.set({ unlock: { until: Date.now() + await unlockWindowMs() } });
+    return { ...(await getLockState()), recoveryCode };
 }
 
 // ---- Sweep on leave: delete a filtered tab's URLs again once it closes or moves on ----
@@ -930,8 +1026,18 @@ async function panic() {
     // Leave a tab in any window that would otherwise close, so the browser stays open: your
     // safe page if you set one, otherwise a blank new tab.
     const safe = settings.panicSafeUrl ? { url: settings.panicSafeUrl } : {};
+    const opened = new Set();
     for (const [windowId, closing] of closingByWindow) {
-        if (closing >= byWindow.get(windowId)) await chrome.tabs.create({ windowId, active: true, ...safe }).catch(() => {});
+        if (closing >= byWindow.get(windowId)) {
+            await chrome.tabs.create({ windowId, active: true, ...safe }).catch(() => {});
+            opened.add(windowId);
+        }
+    }
+    // "Always switch to the safe page": the window in front shows it at once, even if it
+    // still has other tabs.
+    if (settings.panicShowSafe && chrome.windows) {
+        const front = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+        if (front && !opened.has(front.id)) await chrome.tabs.create({ windowId: front.id, active: true, ...safe }).catch(() => {});
     }
     if (settings.panicMute) {
         const audible = tabs.filter(tab => tab.audible && !targets.includes(tab));
@@ -1224,7 +1330,13 @@ function handleMessage(message, sender, sendResponse) {
         case 'GET_LOCK_STATE':
             return respond(getLockState(), sendResponse);
         case 'UNLOCK':
-            return respond(unlock(String(message.passcode || '')), sendResponse);
+            return respond(unlock(String(message.passcode || ''), { recovery: message.recovery === true }), sendResponse);
+        case 'EXPLAIN_SITE':
+            return respond(explainSite(message.hostname), sendResponse);
+        case 'PREVIEW_SEARCH_CLEANUP':
+            return respond(previewSearchCleanup(message.keywords), sendResponse);
+        case 'TEST_BLOCKLIST_URL':
+            return respond(testBlocklistUrl(message.url), sendResponse);
         case 'LOCK':
             return respond(relock(), sendResponse);
         case 'SET_PASSCODE':

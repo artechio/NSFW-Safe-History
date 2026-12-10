@@ -41,6 +41,34 @@ async function checkPasscode(lock, passcode) {
     return sameBytes(hash, fromBase64(lock.hash));
 }
 
+// A one-time code shown when the passcode is set, for when it's forgotten: it removes the
+// passcode (your settings stay). 12 characters from an alphabet without look-alikes.
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function createRecoveryCode() {
+    const bytes = crypto.getRandomValues(new Uint8Array(12));
+    const chars = [...bytes].map(byte => RECOVERY_ALPHABET[byte % RECOVERY_ALPHABET.length]).join('');
+    return `${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}`;
+}
+
+// Typed codes may have spaces, no dashes, or lower case.
+function normalizeRecoveryCode(code) {
+    const bare = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return bare.length === 12 ? `${bare.slice(0, 4)}-${bare.slice(4, 8)}-${bare.slice(8, 12)}` : '';
+}
+
+async function createRecovery(code) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    return { salt: toBase64(salt), hash: toBase64(await derive(normalizeRecoveryCode(code), salt)) };
+}
+
+async function checkRecoveryCode(lock, code) {
+    const normalized = normalizeRecoveryCode(code);
+    if (!normalized || !lock || !lock.recovery) return false;
+    const hash = await derive(normalized, fromBase64(lock.recovery.salt));
+    return sameBytes(hash, fromBase64(lock.recovery.hash));
+}
+
 // After MAX_ATTEMPTS wrong tries, wait COOLDOWN_MS before the next one.
 function attemptAllowed(state, now = Date.now()) {
     const failures = (state && state.failures) || 0;
@@ -48,4 +76,4 @@ function attemptAllowed(state, now = Date.now()) {
     return failures < MAX_ATTEMPTS || now - lastFailure >= COOLDOWN_MS;
 }
 
-module.exports = { createLock, checkPasscode, attemptAllowed, MIN_LENGTH, MAX_ATTEMPTS, COOLDOWN_MS, UNLOCK_MS };
+module.exports = { createLock, checkPasscode, attemptAllowed, createRecoveryCode, normalizeRecoveryCode, createRecovery, checkRecoveryCode, MIN_LENGTH, MAX_ATTEMPTS, COOLDOWN_MS, UNLOCK_MS };
