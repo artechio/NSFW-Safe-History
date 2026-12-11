@@ -1069,9 +1069,10 @@ test('with the main list never downloaded, removing a source keeps adult domains
 
 async function seedOldSyncedSettings(ext) {
     await ext.evaluate(async () => {
-        await chrome.storage.local.remove(['settings', 'syncMigratedAt']);
-        // 2.1 kept each setting as its own key in sync storage.
+        // 2.1 kept each setting as its own key in sync storage. Set first: removing the stored
+        // settings makes the worker read them again straight away.
         await chrome.storage.sync.set({ customDomains: ['legacy.example.org'], excludedSites: [], blurEnabled: true, blurIntensity: 33 });
+        await chrome.storage.local.remove(['settings', 'syncMigratedAt']);
     });
 }
 
@@ -1079,6 +1080,7 @@ test('an update from 2.1 copies the synced settings to this device and removes t
     const ext = await extensionPage();
     const before = await send(ext, { action: 'GET_SETTINGS' });
     await seedOldSyncedSettings(ext);
+    await ext.waitForTimeout(300);
     await send(ext, { action: 'E2E_FORGET_SETTINGS' });
     const settings = await send(ext, { action: 'GET_SETTINGS' });
     assert.deepEqual(settings.customDomains, ['legacy.example.org']);
