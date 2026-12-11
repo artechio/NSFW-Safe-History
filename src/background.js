@@ -25,7 +25,7 @@ const ISSUE_URL = 'https://github.com/artechio/NSFW-Safe-History/issues/new';
 const CONTENT_ACTIONS = new Set(['GET_SITE_STATUS', 'CLASSIFY_URLS']);
 // With a passcode set, these need the extension to be unlocked first. Cleaning history and
 // panic always work; they only ever add protection.
-const LOCKED_ACTIONS = new Set(['UPDATE_SETTINGS', 'IMPORT_SETTINGS', 'EXPORT_SETTINGS', 'SET_SITE_FILTER', 'SET_SITE_BLUR', 'SET_SITE_BLUR_MODE', 'SNOOZE']);
+const LOCKED_ACTIONS = new Set(['UPDATE_SETTINGS', 'IMPORT_SETTINGS', 'EXPORT_SETTINGS', 'SET_SITE_FILTER', 'SET_SITE_BLUR_MODE', 'SNOOZE']);
 
 // storage.session holds short-lived state (sweep lists, unlock window, flagged tabs). A
 // browser without it gets an in-memory stand-in instead of a worker that fails to start.
@@ -81,23 +81,36 @@ let scriptSync = Promise.resolve();
 const CONTENT_SCRIPT_ID = 'nsh-page';
 
 // Settings live in local storage only. Up to 2.1 they were in sync storage; the first read
-// copies them over. The synced copy is left in place for now, because other devices on the
-// same account may still run 2.1 and read it; 2.2 never writes to it again.
+// copies them over and then removes the synced copy, which nothing reads any more.
+// True while the old synced settings couldn't be read: nothing is written to local storage
+// then, so the copy is tried again instead of defaults replacing your 2.1 settings for good.
+let syncUnread = false;
+// Test builds only: make the next reads of sync storage fail.
+let e2eBreakSync = false;
+
 function loadStoredSettings() {
     if (!settingsLoad) {
         settingsLoad = (async () => {
             const local = await chrome.storage.local.get(SETTINGS_KEY);
             if (local[SETTINGS_KEY]) return normalizeSettings(local[SETTINGS_KEY]);
-            let synced;
-            try {
-                synced = await chrome.storage.sync.get(null);
-            } catch (error) {
-                // Don't store defaults over settings we couldn't read; try again on the next load.
-                console.warn('Reading old synced settings failed', error);
-                return normalizeSettings({});
+            let synced = {};
+            if (chrome.storage.sync) {
+                try {
+                    if (typeof __E2E__ !== 'undefined' && __E2E__ && e2eBreakSync) throw new Error('Test failure');
+                    synced = await chrome.storage.sync.get(null);
+                } catch (error) {
+                    console.warn('Reading old synced settings failed', error);
+                    syncUnread = true;
+                    return normalizeSettings({});
+                }
             }
+            syncUnread = false;
             const migrated = normalizeSettings(synced);
             await chrome.storage.local.set({ [SETTINGS_KEY]: migrated, syncMigratedAt: Date.now() });
+            // Copied: the old synced copy (with your site lists) leaves your browser account.
+            if (chrome.storage.sync && Object.keys(synced || {}).length) {
+                await chrome.storage.sync.clear().catch(error => console.warn('Clearing old synced settings failed', error));
+            }
             return migrated;
         })().finally(() => {
             settingsLoad = null;
@@ -117,11 +130,14 @@ function getSettings() {
 // Saves are queued so two quick changes (popup + shortcut, say) can't overwrite each other.
 function saveSettings(partial) {
     const write = settingsWrite.then(async () => {
+        // The old synced settings couldn't be read: try once more before writing anything.
+        if (syncUnread) settingsCache = null;
         const current = await getSettings();
         const next = normalizeSettings({ ...current, ...partial });
         // Turning the extension back on by hand ends a snooze.
         if (partial.enabled === true && !('pausedUntil' in partial)) next.pausedUntil = 0;
-        await chrome.storage.local.set({ [SETTINGS_KEY]: next });
+        // Still unreadable: keep the change for now, but don't store defaults over 2.1 settings.
+        if (!syncUnread) await chrome.storage.local.set({ [SETTINGS_KEY]: next });
         applySettings(next);
         return next;
     });
@@ -335,37 +351,14 @@ async function fetchExtraList(url) {
 const MAIN_KEY = 'main';
 const SOURCE_PREFIX = 'source:';
 
-// The last good main list: its own copy, or for an upgrade from 2.5.0 (which kept only the
-// combined list) that one, or else the copy that came with the extension.
+// The last good main list: its own saved copy, or the copy that came with the extension.
 async function lastGoodMain() {
-    let main = await readDomains(MAIN_KEY).catch(() => []);
-    if (!main.length) main = await combinedWithoutSources();
-    if (!main.length) main = await loadBundledBlocklist();
-    return main;
-}
-
-// 2.5.0's combined list without the domains that came from extra sources, so a source you
-// remove later doesn't stay in the list for good.
-// Domains that are also in the copy that came with the extension always stay: they're on the
-// main list even if an extra list had them too.
-async function combinedWithoutSources() {
-    const combined = await readDomains().catch(() => []);
-    if (!combined.length) return [];
-    const keys = await listKeys().catch(() => []);
-    const fromSources = new Set();
-    for (const key of keys) {
-        if (typeof key !== 'string' || !key.startsWith(SOURCE_PREFIX)) continue;
-        for (const domain of await readDomains(key).catch(() => [])) fromSources.add(domain);
-    }
-    if (!fromSources.size) return combined;
-    const bundled = new Set(await loadBundledBlocklist());
-    const kept = new Set(combined.filter(domain => !fromSources.has(domain) || bundled.has(domain)));
-    for (const domain of bundled) kept.add(domain);
-    return [...kept];
+    const main = await readDomains(MAIN_KEY).catch(() => []);
+    return main.length ? main : loadBundledBlocklist();
 }
 
 // What a fresh main list is compared with: the last one downloaded, or before the first
-// download (a new install, or an upgrade from 2.5.0) the copy that came with the extension.
+// download (a new install, or an update from 2.1) the copy that came with the extension.
 // Never the combined list, which can be far bigger when extra lists are large.
 async function previousMainCount() {
     const { blocklistMainCount = 0 } = await chrome.storage.local.get('blocklistMainCount');
@@ -674,7 +667,7 @@ async function classifyForTab(urls, sender) {
         return { url, ...(await classifyCached(url, settings.nsfwThreshold)) };
     }));
     // Remembered for panic's "also close tabs with flagged media" option.
-    if (sender && sender.tab && results.some(result => result.nsfw)) await flagTab(sender.tab.id, hostname, pageUrl);
+    if (settings.panicCloseFlagged && sender && sender.tab && results.some(result => result.nsfw)) await flagTab(sender.tab.id, hostname, pageUrl);
     return { results };
 }
 
@@ -771,7 +764,7 @@ async function cleanSiteHistory(hostname) {
 }
 
 // The popup works on the site, so www.example.com and example.com are one choice. New entries
-// are saved without www.; entries saved with it (by 2.5.0 and earlier, or on the adult list)
+// are saved without www.; entries saved with it (by 2.1, or on the adult list)
 // are still found and changed.
 async function setSiteFilter(hostname, enabled) {
     await bootBlocklist();
@@ -837,11 +830,8 @@ const MAX_FLAGGED_URLS = 50;
 // Tab id -> { host, urls }: the site it was flagged on and the pages it showed there since.
 const flaggedLoad = sessionStore.get('flaggedTabs')
     .then(stored => {
-        for (const entry of stored.flaggedTabs || []) {
-            // 2.4.0 stored bare tab ids; 2.4.1–2.5.0 stored [id, host].
-            if (!Array.isArray(entry)) flaggedTabs.set(entry, { host: '', urls: [] });
-            else if (typeof entry[1] === 'string') flaggedTabs.set(entry[0], { host: entry[1], urls: [] });
-            else flaggedTabs.set(entry[0], { host: entry[1].host || '', urls: entry[1].urls || [] });
+        for (const [tabId, entry] of stored.flaggedTabs || []) {
+            flaggedTabs.set(tabId, { host: (entry && entry.host) || '', urls: (entry && entry.urls) || [] });
         }
     })
     .catch(() => {});
@@ -1035,8 +1025,7 @@ async function getLockState() {
     const until = lock ? await unlockedUntil() : 0;
     const state = { until };
     const unlocked = Boolean(lock) && state.until > Date.now();
-    // recovery: false for locks set before 2.5, which have no recovery code yet.
-    return { enabled: Boolean(lock), locked: Boolean(lock) && !unlocked, until: unlocked ? state.until : 0, recovery: Boolean(lock && lock.recovery) };
+    return { enabled: Boolean(lock), locked: Boolean(lock) && !unlocked, until: unlocked ? state.until : 0 };
 }
 
 let unlockQueue = Promise.resolve();
@@ -1504,6 +1493,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 function handleMessage(message, sender, sendResponse) {
+    // Test builds only (see webpack.config.js): start over as if the service worker restarted,
+    // so the update from 2.1 can be checked without reloading the extension.
+    if (typeof __E2E__ !== 'undefined' && __E2E__ && message.action === 'E2E_FORGET_SETTINGS') {
+        settingsCache = null;
+        e2eBreakSync = Boolean(message.breakSync);
+        sendResponse({ ok: true });
+        return undefined;
+    }
 
     switch (message.action) {
         case 'GET_SETTINGS':
@@ -1527,8 +1524,6 @@ function handleMessage(message, sender, sendResponse) {
             return respond(clearMatchingHistory(message.range).then(deleted => ({ ok: true, deleted })), sendResponse, { ok: false });
         case 'SET_SITE_FILTER':
             return respond(setSiteFilter(message.hostname, Boolean(message.enabled)), sendResponse);
-        case 'SET_SITE_BLUR':
-            return respond(setSiteBlur(message.hostname, Boolean(message.enabled)), sendResponse);
         case 'SET_SITE_BLUR_MODE':
             return respond(setSiteBlurMode(message.hostname, message.mode), sendResponse);
         case 'GET_LOCK_STATE':
@@ -1593,7 +1588,7 @@ chrome.history.onVisited.addListener(item => {
 
 // The service worker restarts often; recreating the alarm each time would keep pushing it back.
 // A daily check; updateBlocklist itself decides whether the list is old enough to download.
-// (Up to 2.4.0 this was a weekly 'updateBlocklist' alarm that always downloaded.)
+// (Up to 2.1 this was a weekly 'updateBlocklist' alarm that always downloaded.)
 chrome.alarms.clear('updateBlocklist').catch(() => {});
 chrome.alarms.get('checkBlocklist').then(alarm => {
     if (!alarm) chrome.alarms.create('checkBlocklist', { periodInMinutes: 24 * 60 });
@@ -1653,11 +1648,13 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (!changeInfo.url) return;
     const url = changeInfo.url;
     (async () => {
-        await notePage(tabId, url);
-        await unflagTab(tabId, url);
-        // "All media" sites aren't checked by the model, so they're flagged here for panic.
         // Settings are loaded first: this event may be what woke the service worker.
-        await getSettings();
+        const settings = await getSettings();
+        // Pages are remembered only for panic's "close tabs where something was blurred".
+        if (settings.panicCloseFlagged) await notePage(tabId, url);
+        await unflagTab(tabId, url);
+        if (!settings.panicCloseFlagged) return;
+        // "All media" sites aren't checked by the model, so they're flagged here for panic.
         const host = hostnameOf(url);
         // The tab may have closed meanwhile; don't leave a flag for it behind.
         if (isWebUrl(url) && isAlwaysBlurred(host) && await chrome.tabs.get(tabId).catch(() => null)) await flagTab(tabId, host, url);
@@ -1709,11 +1706,11 @@ async function enforcePermissions() {
     return Object.keys(patch).length ? saveSettings(patch) : settings;
 }
 
-chrome.permissions.onAdded.addListener(added => {
+if (chrome.permissions && chrome.permissions.onAdded) chrome.permissions.onAdded.addListener(added => {
     if ((added.permissions || []).includes('downloads')) watchDownloads();
 });
 
-chrome.permissions.onRemoved.addListener(() => {
+if (chrome.permissions && chrome.permissions.onRemoved) chrome.permissions.onRemoved.addListener(() => {
     enforcePermissions().catch(error => console.warn('Permission check failed', error));
 });
 

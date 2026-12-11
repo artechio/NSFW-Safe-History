@@ -548,22 +548,20 @@ export function OptionsApp() {
               </Button>
             </form>
           </CardContent>
-          {lock.recovery ? (
-            <CardFooter>
-              <button
-                type="button"
-                className="text-muted-foreground hover:text-foreground text-[11px] underline-offset-2 hover:underline"
-                onClick={() => {
-                  setUseRecovery(!useRecovery)
-                  setPasscodeInput("")
-                }}
-              >
-                {useRecovery
-                  ? "Use the passcode instead"
-                  : "Forgot the passcode? Use the recovery code"}
-              </button>
-            </CardFooter>
-          ) : null}
+          <CardFooter>
+            <button
+              type="button"
+              className="text-muted-foreground hover:text-foreground text-[11px] underline-offset-2 hover:underline"
+              onClick={() => {
+                setUseRecovery(!useRecovery)
+                setPasscodeInput("")
+              }}
+            >
+              {useRecovery
+                ? "Use the passcode instead"
+                : "Forgot the passcode? Use the recovery code"}
+            </button>
+          </CardFooter>
         </Card>
       </div>
     )
@@ -1377,12 +1375,6 @@ export function OptionsApp() {
                   </Button>
                 </div>
               </div>
-            ) : null}
-            {lock?.enabled && !lock.recovery && !recoveryCode ? (
-              <p className="text-muted-foreground text-[11px] leading-snug">
-                This passcode has no recovery code yet. Change it (you can reuse the same one) to
-                get one.
-              </p>
             ) : null}
             <form
               className="flex flex-wrap gap-2"
