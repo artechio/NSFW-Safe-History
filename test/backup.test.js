@@ -28,7 +28,7 @@ test('parseBackup only returns keys present in the file, normalized', () => {
 
 test('parseBackup rejects foreign files', () => {
     assert.throws(() => parseBackup('not json'), /valid JSON/);
-    assert.throws(() => parseBackup({ settings: {} }), /Not an NSFW Safe History backup/);
+    assert.throws(() => parseBackup({ settings: {} }), /Not a Fadeshade backup/);
 });
 
 test('backup carries 2.2 settings', () => {

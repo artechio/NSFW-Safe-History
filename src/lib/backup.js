@@ -54,7 +54,7 @@ function parseBackup(input) {
         }
     }
     if (!raw || typeof raw !== 'object' || raw.format !== BACKUP_FORMAT) {
-        throw new Error('Not an NSFW Safe History backup');
+        throw new Error('Not a Fadeshade backup');
     }
     const source = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
     const picked = {};

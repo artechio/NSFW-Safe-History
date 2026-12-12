@@ -82,9 +82,9 @@ if (args.has('--check')) {
     run('npm', ['run', 'build']);
     run('npm', ['run', 'build:firefox']);
     const version = checkAll();
-    zipDir(dist, `nsfw-safe-history-${version}.zip`);
-    zipDir(path.join(root, 'dist-firefox'), `nsfw-safe-history-firefox-${version}.zip`);
+    zipDir(dist, `fadeshade-${version}.zip`);
+    zipDir(path.join(root, 'dist-firefox'), `fadeshade-firefox-${version}.zip`);
     // The committed source (uncommitted changes aren't included: commit first).
-    execFileSync('git', ['archive', '--format=zip', '-o', `nsfw-safe-history-source-${version}.zip`, 'HEAD'], { cwd: root, stdio: 'inherit' });
-    console.log(`Wrote nsfw-safe-history-source-${version}.zip`);
+    execFileSync('git', ['archive', '--format=zip', '-o', `fadeshade-source-${version}.zip`, 'HEAD'], { cwd: root, stdio: 'inherit' });
+    console.log(`Wrote fadeshade-source-${version}.zip`);
 }

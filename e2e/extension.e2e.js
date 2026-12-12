@@ -1370,7 +1370,7 @@ test('the popup puts Panic first with a preview, offers pause choices and shows 
     const ext = await extensionPage();
     await ext.evaluate(() => chrome.storage.local.set({ welcome: { reason: 'update', from: '2.1.1' } }));
     const popup = await popupFor(`https://${PLAIN}/plain.html`);
-    await popup.getByText('Updated from 2.1.1.').waitFor();
+    await popup.getByText('NSFW Safe History is now Fadeshade: same extension, same settings.').waitFor();
     await popup.getByText(/^(No tabs to close|Closes \d+ tabs?) · /).waitFor();
     const order = await popup.evaluate(() => {
         const panicButton = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Panic');

@@ -1,4 +1,10 @@
 {
+  "extName": {
+    "message": "Fadeshade – 历史记录清理与 NSFW 模糊"
+  },
+  "extShortName": {
+    "message": "Fadeshade"
+  },
   "extDescription": {
     "message": "访问成人网站时自动从浏览历史中清除，并在本机模糊不适宜图片——不上传任何内容"
   },

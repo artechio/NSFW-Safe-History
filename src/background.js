@@ -20,7 +20,7 @@ const SWEEP_KEY = 'sweepByTab';
 const BADGE_COLOR = '#16a34a';
 const BADGE_OFF_COLOR = '#6b7280';
 const HISTORY_SEARCH_QUERIES = ['', 'porn', 'xxx', 'pornhub', 'xvideos', 'xnxx', 'onlyfans', 'hentai', 'nsfw'];
-const ISSUE_URL = 'https://github.com/artechio/NSFW-Safe-History/issues/new';
+const ISSUE_URL = 'https://github.com/artechio/fadeshade/issues/new';
 
 // Messages content scripts may send. Everything else must come from the extension's own pages.
 const CONTENT_ACTIONS = new Set(['GET_SITE_STATUS', 'CLASSIFY_URLS']);
@@ -1669,7 +1669,7 @@ async function setupContextMenus() {
         if (!settings.showContextMenu) return;
         const contexts = ['page', 'image', 'video', 'frame', 'link'];
         const documentUrlPatterns = ['http://*/*', 'https://*/*'];
-        chrome.contextMenus.create({ id: 'nsh-root', title: 'NSFW Safe History', contexts, documentUrlPatterns });
+        chrome.contextMenus.create({ id: 'nsh-root', title: 'Fadeshade', contexts, documentUrlPatterns });
         chrome.contextMenus.create({ id: 'toggle-site-filter', parentId: 'nsh-root', title: message('menuToggleSiteFilter', 'Filter or stop filtering this site'), contexts, documentUrlPatterns });
         chrome.contextMenus.create({ id: 'toggle-site-blur', parentId: 'nsh-root', title: message('menuToggleSiteBlur', 'Turn blur on or off for this site'), contexts, documentUrlPatterns });
         chrome.contextMenus.create({ id: 'panic', parentId: 'nsh-root', title: message('menuPanic', 'Panic: close filtered tabs'), contexts, documentUrlPatterns });

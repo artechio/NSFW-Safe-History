@@ -1,6 +1,6 @@
-# NSFW Safe History privacy policy
+# Fadeshade privacy policy
 
-NSFW Safe History cleans adult sites from browsing history and blurs NSFW images on the page. Classification runs on your device. We do not operate an account system and we do not sell user data.
+Fadeshade (formerly NSFW Safe History) cleans adult sites from browsing history and blurs NSFW images on the page. Classification runs on your device. We do not operate an account system and we do not sell user data.
 
 ## Data accessed on your device
 
@@ -34,4 +34,4 @@ We do not sell or transfer user data to third parties, use it for purposes unrel
 
 ## Contact
 
-Questions and requests: [open an issue](https://github.com/artechio/NSFW-Safe-History/issues).
+Questions and requests: [open an issue](https://github.com/artechio/fadeshade/issues).

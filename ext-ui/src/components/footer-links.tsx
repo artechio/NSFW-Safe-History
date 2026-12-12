@@ -1,7 +1,7 @@
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
-const ISSUE_URL = "https://github.com/artechio/NSFW-Safe-History/issues"
+const ISSUE_URL = "https://github.com/artechio/fadeshade/issues"
 const RATE_URL =
   "https://microsoftedge.microsoft.com/addons/detail/nsfw-safe-history/ajhlgoaigfcfjlhmkghchilnponmdfoa"
 

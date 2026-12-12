@@ -1,4 +1,10 @@
 {
+  "extName": {
+    "message": "Fadeshade – History Cleaner & NSFW Blur"
+  },
+  "extShortName": {
+    "message": "Fadeshade"
+  },
   "extDescription": {
     "message": "Clear adult sites from browsing history on visit and blur NSFW images on-device — no upload"
   },

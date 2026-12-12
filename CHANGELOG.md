@@ -1,6 +1,14 @@
 # Changelog
 
-All notable changes to NSFW Safe History are documented here.
+All notable changes to Fadeshade (formerly NSFW Safe History) are documented here.
+
+## [3.0.0] — 2026-12-12
+
+### Changed
+- **NSFW Safe History is now Fadeshade.** Same extension and same settings, with a new name and a new icon (a hat and glasses in the brand green). The store name adds a short description in each language, while the toolbar button and the pages just say “Fadeshade”
+- The project moved to github.com/artechio/fadeshade; the links in the extension point there
+- Release files are named `fadeshade-<version>.zip`, `fadeshade-firefox-<version>.zip` and `fadeshade-source-<version>.zip`, and the Firefox add-on ID is `fadeshade@artechio`
+- Exported settings are saved as `fadeshade-settings-<date>.json`; older backups still import
 
 ## [2.7.0] — 2026-12-12
 

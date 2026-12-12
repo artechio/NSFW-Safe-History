@@ -26,7 +26,7 @@
   "No site to filter": "Brak witryny do filtrowania",
   "Use at least 4 characters": "Użyj co najmniej 4 znaków",
   "Backup file is not valid JSON": "Plik kopii zapasowej nie jest prawidłowym plikiem JSON",
-  "Not an NSFW Safe History backup": "To nie jest kopia zapasowa NSFW Safe History",
+  "Not a Fadeshade backup": "To nie jest kopia zapasowa Fadeshade",
   "The server answered {status}": "Serwer odpowiedział: {status}",
   "Last updated: {date} at {time}": "Ostatnia aktualizacja: {date}, {time}",
   "Settings locked again. Enter your passcode to keep editing.": "Ustawienia ponownie zablokowane. Wpisz kod dostępu, aby dalej je edytować.",
@@ -432,5 +432,6 @@
     "few": "Usunięto {count} pasujące wizyty.",
     "many": "Usunięto {count} pasujących wizyt.",
     "other": "Usunięto {count} pasującej wizyty."
-  }
+  },
+  "NSFW Safe History is now Fadeshade: same extension, same settings.": "NSFW Safe History to teraz Fadeshade: to samo rozszerzenie, te same ustawienia."
 }

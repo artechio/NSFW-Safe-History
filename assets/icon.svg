@@ -1,53 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<svg xmlns="http://www.w3.org/2000/svg"
-     fill="none"
-     viewBox="0 0 24 24"
-     width="24"
-     height="24">
-
+<!-- Fadeshade: hat and glasses in the brand green. Source of every PNG icon (npm run generate-icons). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
   <defs>
-    <linearGradient
-      id="gradient-0"
-      gradientUnits="userSpaceOnUse"
-      x1="12" y1="0"
-      x2="12" y2="24">
-
-      <stop offset="0%"
-            stop-color="#98FA33"
-            stop-opacity="1"/>
-
-      <stop offset="100%"
-            stop-color="#98FA33"
-            stop-opacity="0"/>
+    <linearGradient id="brim" x1="0" x2="0" y1="-49" y2="71" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#98FA33"/>
+      <stop offset="1" stop-color="#2F5E08"/>
     </linearGradient>
-
-    <style>
-      .broom {
-        fill: #111111;
-      }
-
-      @media (prefers-color-scheme: dark) {
-        .broom {
-          fill: #FFFFFF;
-        }
-      }
-    </style>
+    <linearGradient id="glassesShine" x1="2.1" x2="21.9" y1="13.1" y2="21.9" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity=".3"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#2F5E08" stop-opacity="0"/>
+      <stop offset="1" stop-color="#2F5E08" stop-opacity=".24"/>
+    </linearGradient>
+    <linearGradient id="hatShine" x1="1.6" x2="22.4" y1="2.9" y2="10.9" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity=".3"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#2F5E08" stop-opacity="0"/>
+      <stop offset="1" stop-color="#2F5E08" stop-opacity=".24"/>
+    </linearGradient>
   </defs>
-
-  <!-- Background circle -->
-  <path
-    fill-rule="evenodd"
-    clip-rule="evenodd"
-    fill="url(#gradient-0)"
-    d="M3.51472 3.51472C5.76516 1.26428 8.8174 0 12 0s6.2348 1.26428 8.4853 3.51472C22.7357 5.76516 24 8.8174 24 12s-1.2643 6.2348-3.5147 8.4853C18.2348 22.7357 15.1826 24 12 24c-3.1826 0-6.23484-1.2643-8.48528-3.5147C1.26428 18.2348 0 15.1826 0 12c0-3.1826 1.26428-6.23484 3.51472-8.48528Z"
-  />
-
-  <!-- Broom -->
-  <path
-    class="broom"
-    fill-rule="evenodd"
-    clip-rule="evenodd"
-    d="M8.33855 13.8839c1.56841 0.6968 2.66215 2.2682 2.66215 4.0951v0.2219c0 1.207 0.4795 2.3646 1.333 3.2181l0.3741 0.3741 1.7072 1.7071H0.000976562L0.430406 22.189 2.2657 16.585c0.52165-1.5928 1.87815-2.7393 3.48912-3.0188L11.3513 0.507812l2.2978 0.984798L8.33855 13.8839Zm3.66155 1.6163h7v-2.5h-7v2.5Zm9 4h-7v-2.5h7v2.5Zm2 4h-7v-2.5h7v2.5Z"
-  />
-
+  <path fill="url(#brim)" d="m1.6 10.43l-.09.07c.09.59.27 1.1.99 1.1h19c.73 0 .9-.51.99-1.1l-.09-.07c-.23.33-.47.57-.9.57h-19c-.43 0-.67-.24-.9-.57"/>
+  <path fill="#3F7D0C" d="m2 17.6l.11.9c.03.24.33 1.01.49 1.24l.55.76c.51.7 1.87 1.44 2.75 1.46l1 .02c.23.01 1-.17 1.2-.27l.8-.41c1.43-.71 1.93-2.38 2.15-3.8c.67-.29 1.230-.29 1.9 0c.08.56.14 1.28.43 1.8l.45.8l.57.66l.7.54c1.33 1.04 3.99.89 5.2-.28l.64-.62c.22-.22.65-.94.73-1.2l.26-.9c.21-.72.06-1.95-.31-2.6l-.45-.8l-.57-.66c-.14-.16-.61-.5-.8-.61c-1.63-.9-3.48-.79-5 .27c-.59.41-1 1.05-1.4 1.61c-1.09-.31-1.71-.31-2.8 0l-.1-.07l-.5-.77c-.29-.45-.95-.98-1.44-1.17l-.86-.34c-.32-.12-1.06-.17-1.4-.15c-1.98.08-3.65 1.49-4.16 3.39c-.08.29-.17.9-.14 1.2"/>
+  <path fill="url(#glassesShine)" d="m2 17.6l.11.9c.03.24.33 1.01.49 1.24l.55.76c.51.7 1.87 1.44 2.75 1.46l1 .02c.23.01 1-.17 1.2-.27l.8-.41c1.43-.71 1.93-2.38 2.15-3.8c.67-.29 1.23-.29 1.9 0c.08.56.14 1.28.43 1.8l.45.8l.57.66l.7.54c1.33 1.04 3.99.89 5.2-.28l.64-.62c.22-.22.65-.94.73-1.2l.26-.9c.21-.72.06-1.95-.31-2.6l-.45-.8l-.57-.66c-.14-.16-.61-.5-.8-.61c-1.630-.9-3.48-.79-5 .27c-.59.41-1 1.05-1.4 1.61c-1.09-.31-1.71-.31-2.8 0l-.1-.07l-.5-.77c-.29-.45-.95-.98-1.44-1.17l-.86-.34c-.32-.12-1.06-.17-1.4-.15c-1.98.08-3.65 1.49-4.16 3.39c-.08.29-.17.9-.14 1.2"/>
+  <path fill="#98FA33" d="M6.81 4.1L4.8 9H2.5c-1.27 0-1.31 2 0 2h19c1.29 0 1.33-2 0-2h-2.3l-1.95-4.8c-.47-1.16-1.94-1.6-3.05-1.15l-2.2.87l-2.2-.87c-1.04-.42-2.53-.07-2.99 1.05"/>
+  <path fill="url(#hatShine)" d="M6.81 4.1L4.8 9H2.5c-1.27 0-1.31 2 0 2h19c1.29 0 1.33-2 0-2h-2.3l-1.95-4.8c-.47-1.160-1.94-1.6-3.05-1.15l-2.2.87l-2.2-.87c-1.04-.42-2.53-.07-2.99 1.05"/>
 </svg>

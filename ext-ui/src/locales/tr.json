@@ -24,7 +24,7 @@
   "No site to filter": "Filtrelenecek site yok",
   "Use at least 4 characters": "En az 4 karakter kullanın",
   "Backup file is not valid JSON": "Yedek dosyası geçerli bir JSON değil",
-  "Not an NSFW Safe History backup": "Bu bir NSFW Safe History yedeği değil",
+  "Not a Fadeshade backup": "Bu bir Fadeshade yedeği değil",
   "The server answered {status}": "Sunucu yanıtı: {status}",
   "Last updated: {date} at {time}": "Son güncelleme: {date}, {time}",
   "Settings locked again. Enter your passcode to keep editing.": "Ayarlar yeniden kilitlendi. Düzenlemeye devam etmek için şifrenizi girin.",
@@ -390,5 +390,6 @@
   "Removed {count} matching visit.|Removed {count} matching visits.": {
     "one": "{count} eşleşen ziyaret kaldırıldı.",
     "other": "{count} eşleşen ziyaret kaldırıldı."
-  }
+  },
+  "NSFW Safe History is now Fadeshade: same extension, same settings.": "NSFW Safe History artık Fadeshade: aynı uzantı, aynı ayarlar."
 }
