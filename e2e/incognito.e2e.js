@@ -61,6 +61,18 @@ test('panic gives a private window a blank tab, not the built-in page in a norma
         const tabs = await chrome.tabs.query({ windowId: id });
         return tabs.length === 1 && /secret/.test(tabs[0].pendingUrl || tabs[0].url);
     }, windowId, { timeout: 10000 });
+    // The service worker may still be catching up after the reload: wait until panic would see
+    // the private tab.
+    let preview;
+    const end = Date.now() + 20000;
+    do {
+        await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: [FILTERED], panicSafeBuiltin: true } });
+        preview = await send(ext, { action: 'PANIC_PREVIEW' });
+        if (preview && preview.tabs === 1) break;
+        await ext.waitForTimeout(500);
+    } while (Date.now() < end);
+    const seen = await ext.evaluate(async () => (await chrome.tabs.query({})).map(tab => `${tab.incognito ? 'private ' : ''}${tab.pendingUrl || tab.url}`));
+    assert.equal(preview && preview.tabs, 1, `panic should see the private tab; preview ${JSON.stringify(preview)}, tabs ${JSON.stringify(seen)}`);
     const result = await send(ext, { action: 'PANIC' });
     assert.equal(result.ok, true);
     assert.equal(result.closed, 1);
