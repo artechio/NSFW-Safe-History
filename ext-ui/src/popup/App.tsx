@@ -104,6 +104,14 @@ function formatCount(value: number) {
 
 // "Closes 2 tabs · removes 14 pages" — counts only, worked out when the popup opens.
 function previewLine(preview: PanicPreview | null) {
+  // Without a history API (Firefox for Android) Panic only closes tabs.
+  if (preview?.history === false) {
+    const open = Number(preview.tabs) || 0
+    if (!preview.ok || preview.hidden) return t("Closes filtered tabs.")
+    return open
+      ? t("Closes {tabs}.", { tabs: tn(open, "{count} tab", "{count} tabs") })
+      : t("No tabs to close.")
+  }
   if (!preview?.ok || preview.hidden) return t("Closes filtered tabs and cleans the last 24 hours.")
   const count = Number(preview.tabs) || 0
   const pageCount = Number(preview.pages) || 0
@@ -146,6 +154,8 @@ export function PopupApp() {
   const [pauseOnRestart, setPauseOnRestart] = useState(false)
   const [pauseChoices, setPauseChoices] = useState(false)
   const [preview, setPreview] = useState<PanicPreview | null>(null)
+  // Firefox for Android has no history API: no cleanup controls or counts there.
+  const noHistory = preview?.history === false
   const [welcome, setWelcome] = useState<Welcome | null>(null)
   const version = useMemo(() => chrome.runtime.getManifest().version, [])
   const mobile = useMemo(isMobileBrowser, [])
@@ -660,78 +670,80 @@ export function PopupApp() {
           ) : null}
         </Card>
 
-        <Card size="sm" className="gap-2 py-2.5">
-          <CardHeader className="gap-0.5">
-            <CardTitle>{t("Remove matching visits")}</CardTitle>
-            <CardDescription>
-              {t(
-                "Remove visits to filtered sites from the selected period. Other visits stay in your history.",
-              )}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2.5">
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              spacing={2}
-              value={range}
-              onValueChange={(value) => {
-                if (value) setRange(value as CleanRange)
-                setConfirmAll(false)
-              }}
-              className="grid w-full grid-cols-2"
-              disabled={busy || loading}
-            >
-              <ToggleGroupItem value="today" className="w-full">
-                {t("Today")}
-              </ToggleGroupItem>
-              <ToggleGroupItem value="week" className="w-full">
-                {t("This week")}
-              </ToggleGroupItem>
-              <ToggleGroupItem value="month" className="w-full">
-                {t("This month")}
-              </ToggleGroupItem>
-              <ToggleGroupItem value="all" className="w-full">
-                {t("All time")}
-              </ToggleGroupItem>
-            </ToggleGroup>
+        {noHistory ? null : (
+          <Card size="sm" className="gap-2 py-2.5">
+            <CardHeader className="gap-0.5">
+              <CardTitle>{t("Remove matching visits")}</CardTitle>
+              <CardDescription>
+                {t(
+                  "Remove visits to filtered sites from the selected period. Other visits stay in your history.",
+                )}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-2.5">
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                size="sm"
+                spacing={2}
+                value={range}
+                onValueChange={(value) => {
+                  if (value) setRange(value as CleanRange)
+                  setConfirmAll(false)
+                }}
+                className="grid w-full grid-cols-2"
+                disabled={busy || loading}
+              >
+                <ToggleGroupItem value="today" className="w-full">
+                  {t("Today")}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="week" className="w-full">
+                  {t("This week")}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="month" className="w-full">
+                  {t("This month")}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="all" className="w-full">
+                  {t("All time")}
+                </ToggleGroupItem>
+              </ToggleGroup>
 
-            <Button
-              variant="destructive"
-              className="w-full"
-              disabled={busy || loading}
-              onClick={onClear}
-            >
-              {busy ? (
-                <HugeiconsIcon
-                  icon={Loading03Icon}
-                  data-icon="inline-start"
-                  className="animate-spin"
-                />
-              ) : (
-                <HugeiconsIcon icon={Delete02Icon} data-icon="inline-start" />
-              )}
-              {busy
-                ? t("Removing matching visits…")
-                : confirmAll
-                  ? t("Yes, remove from all time")
-                  : t("Remove matching visits")}
-            </Button>
-            {confirmAll ? (
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-muted-foreground text-[11px] leading-snug">
-                  {t("This removes matching visits from all time and can’t be undone.")}
-                </p>
-                <Button variant="ghost" size="sm" onClick={() => setConfirmAll(false)}>
-                  {t("Cancel")}
-                </Button>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
+              <Button
+                variant="destructive"
+                className="w-full"
+                disabled={busy || loading}
+                onClick={onClear}
+              >
+                {busy ? (
+                  <HugeiconsIcon
+                    icon={Loading03Icon}
+                    data-icon="inline-start"
+                    className="animate-spin"
+                  />
+                ) : (
+                  <HugeiconsIcon icon={Delete02Icon} data-icon="inline-start" />
+                )}
+                {busy
+                  ? t("Removing matching visits…")
+                  : confirmAll
+                    ? t("Yes, remove from all time")
+                    : t("Remove matching visits")}
+              </Button>
+              {confirmAll ? (
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-muted-foreground text-[11px] leading-snug">
+                    {t("This removes matching visits from all time and can’t be undone.")}
+                  </p>
+                  <Button variant="ghost" size="sm" onClick={() => setConfirmAll(false)}>
+                    {t("Cancel")}
+                  </Button>
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+        )}
 
-        {stats && showStats ? (
+        {stats && showStats && !noHistory ? (
           <div className="grid grid-cols-2 gap-2" aria-label={t("Cleanup stats")}>
             <div className="bg-muted/50 flex flex-col gap-0.5 rounded-lg px-3 py-2">
               <span className="text-sm font-semibold tabular-nums">

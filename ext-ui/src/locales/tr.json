@@ -391,5 +391,13 @@
     "one": "{count} eşleşen ziyaret kaldırıldı.",
     "other": "{count} eşleşen ziyaret kaldırıldı."
   },
-  "NSFW Safe History is now Fadeshade: same extension, same settings.": "NSFW Safe History artık Fadeshade: aynı uzantı, aynı ayarlar."
+  "NSFW Safe History is now Fadeshade: same extension, same settings.": "NSFW Safe History artık Fadeshade: aynı uzantı, aynı ayarlar.",
+  "History cleanup isn’t available here": "Geçmiş temizleme burada kullanılamıyor",
+  "This browser doesn’t let extensions read or remove history. Blur, tab disguise and the panic button still work.": "Bu tarayıcı, uzantıların geçmişi okumasına veya silmesine izin vermiyor. Bulanıklaştırma, sekme gizleme ve panik düğmesi yine çalışır.",
+  "What Panic does besides closing filtered tabs.": "Panik, filtrelenen sekmeleri kapatmanın yanında başka ne yapar.",
+  "History access": "Geçmiş erişimi",
+  "Not available in this browser": "Bu tarayıcıda kullanılamıyor",
+  "Closes filtered tabs.": "Filtrelenen sekmeleri kapatır.",
+  "Closes {tabs}.": "Kapatılacak: {tabs}.",
+  "No tabs to close.": "Kapatılacak sekme yok."
 }

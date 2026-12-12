@@ -28,6 +28,16 @@ const CONTENT_ACTIONS = new Set(['GET_SITE_STATUS', 'CLASSIFY_URLS']);
 // panic always work; they only ever add protection.
 const LOCKED_ACTIONS = new Set(['UPDATE_SETTINGS', 'IMPORT_SETTINGS', 'EXPORT_SETTINGS', 'SET_SITE_FILTER', 'SET_SITE_BLUR_MODE', 'SNOOZE']);
 
+// Firefox for Android has no history API. A stand-in that finds nothing keeps everything
+// else (blur, tab disguise, Panic closing tabs) working there.
+const HAS_HISTORY = Boolean(chrome.history && chrome.history.search);
+const historyApi = HAS_HISTORY ? chrome.history : {
+    search: async () => [],
+    getVisits: async () => [],
+    deleteUrl: async () => {},
+    onVisited: { addListener() {} }
+};
+
 // storage.session holds short-lived state (sweep lists, unlock window, flagged tabs). A
 // browser without it gets an in-memory stand-in instead of a worker that fails to start.
 function memoryArea() {
@@ -320,6 +330,9 @@ async function getCapabilities() {
         incognitoAllowed,
         shortcuts: Boolean(chrome.commands),
         contextMenus: Boolean(chrome.contextMenus),
+        // Firefox for Android: no history API, so nothing to clean there.
+        history: HAS_HISTORY,
+        downloadsApi: Boolean(chrome.downloads),
         // Blur and tab disguise need this; without it they can't run in pages.
         pageScripts: Boolean(chrome.scripting && chrome.scripting.registerContentScripts),
         // Firefox can't clear one site's cache, only its cookies and stored data.
@@ -363,7 +376,7 @@ async function getStats() {
 }
 
 async function deleteHistoryUrl(url) {
-    await chrome.history.deleteUrl({ url });
+    await historyApi.deleteUrl({ url });
     return true;
 }
 
@@ -780,7 +793,7 @@ async function collectHistoryItems(startTime) {
 
     for (const text of HISTORY_SEARCH_QUERIES) {
         if (!text) continue;
-        take(await chrome.history.search({ text, startTime, maxResults: 1000 }));
+        take(await historyApi.search({ text, startTime, maxResults: 1000 }));
     }
 
     let endTime = Date.now();
@@ -789,7 +802,7 @@ async function collectHistoryItems(startTime) {
         let pageEnd = endTime;
 
         for (let page = 0; page < 40; page += 1) {
-            const items = await chrome.history.search({
+            const items = await historyApi.search({
                 text: '',
                 startTime: chunkStart,
                 endTime: pageEnd,
@@ -849,7 +862,7 @@ async function cleanSiteHistory(hostname) {
     if (!host) return 0;
     const hostSet = new Set([host]);
     const settings = await getSettings();
-    const items = await chrome.history.search({ text: host, startTime: 0, maxResults: 10000 });
+    const items = await historyApi.search({ text: host, startTime: 0, maxResults: 10000 });
     const targets = (items || []).filter(item =>
         shouldCleanHistoryItem(item, settings) && hostMatches(hostnameOf(item.url), hostSet)
     );
@@ -1157,7 +1170,7 @@ async function previewSearchCleanup(keywords, { remove = false } = {}) {
     const settings = await getSettings();
     const trial = { ...settings, cleanSearches: true, searchKeywords: normalizeKeywords(keywords || settings.searchKeywords) };
     const trialRegex = keywordMatcher(trial.searchKeywords);
-    const items = await chrome.history.search({ text: '', startTime: Date.now() - PREVIEW_DAYS * 86400000, maxResults: 100000 });
+    const items = await historyApi.search({ text: '', startTime: Date.now() - PREVIEW_DAYS * 86400000, maxResults: 100000 });
     const queries = [];
     const seen = new Set();
     const urls = [];
@@ -1424,7 +1437,7 @@ async function panicPreview() {
     await bootBlocklist();
     const settings = await getSettings();
     const safePage = settings.panicSafeBuiltin ? 'builtin' : settings.panicSafeUrl ? 'custom' : 'blank';
-    if (!settings.showStats || (await getLockState()).locked) return { hidden: true, safePage };
+    if (!settings.showStats || (await getLockState()).locked) return { hidden: true, safePage, history: HAS_HISTORY };
     const { filtered, flagged, targets } = await panicTargets(settings);
     const inHistory = new Set();
     const items = await collectHistoryItems(Date.now() - PANIC_LOOKBACK_MS).catch(() => []);
@@ -1439,10 +1452,10 @@ async function panicPreview() {
             inHistory.add(url);
             continue;
         }
-        const visits = await chrome.history.getVisits({ url }).catch(() => []);
+        const visits = await historyApi.getVisits({ url }).catch(() => []);
         if (visits.length) inHistory.add(url);
     }
-    return { tabs: targets.length, pages: inHistory.size, safePage };
+    return { tabs: targets.length, pages: inHistory.size, safePage, history: HAS_HISTORY };
 }
 
 async function panic() {
@@ -1488,7 +1501,7 @@ async function panic() {
     if (filteredUrls.length) await sweepUrls([...new Set(filteredUrls)], { closed: true, force: true }).catch(() => {});
     const uniqueFlagged = [...new Set(flaggedUrls)];
     for (const url of uniqueFlagged) {
-        await chrome.history.deleteUrl({ url }).then(() => { deleted += 1; }).catch(() => {});
+        await historyApi.deleteUrl({ url }).then(() => { deleted += 1; }).catch(() => {});
     }
     for (const tab of flagged) flaggedTabs.delete(tab.id);
     if (flagged.length) await saveFlagged();
@@ -1855,7 +1868,7 @@ function reportUrl(hostname) {
     return `${ISSUE_URL}?${params}`;
 }
 
-chrome.history.onVisited.addListener(item => {
+historyApi.onVisited.addListener(item => {
     if (!blocklistLoaded) {
         pendingVisits.push(item);
         return;

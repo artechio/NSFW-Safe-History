@@ -35,7 +35,7 @@
 - **You decide which sites count.** Add sites to filter, or make exceptions to the list, in one click from the popup.
 - **Panic button.** One tap at the top of the popup, or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>, closes every filtered tab and cleans the last 24 hours of history. The popup says beforehand how many tabs and pages it would remove.
 
-Works in Microsoft Edge (desktop and Android), Chrome, Brave, Opera, Vivaldi and other Chromium browsers (Manifest V3), and in Firefox 128+ on desktop. In English, Chinese (Simplified), Polish, Spanish and Turkish.
+Works in Microsoft Edge (desktop and Android), Chrome, Brave, Opera, Vivaldi and other Chromium browsers (Manifest V3), and in Firefox 128+ on desktop and Android (on Firefox for Android only blur, tab disguise and Panic: it has no history API for extensions). In English, Chinese (Simplified), Polish, Spanish and Turkish.
 
 </td>
 </tr>
@@ -47,7 +47,7 @@ Works in Microsoft Edge (desktop and Android), Chrome, Brave, Opera, Vivaldi and
 | --- | --- |
 | **Microsoft Edge Add-ons** (recommended) | [Get it from the store](https://microsoftedge.microsoft.com/addons/detail/nsfw-safe-history/ajhlgoaigfcfjlhmkghchilnponmdfoa). Updates are automatic. |
 | **GitHub Release** (any Chromium browser) | Download `fadeshade-*.zip` from the [latest release](https://github.com/artechio/fadeshade/releases/latest) and unzip it. Open `edge://extensions` or `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick the folder that contains `manifest.json`. |
-| **Firefox Add-ons** (desktop) | [Get it from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/fadeshade/). Firefox 128 or later; updates are automatic. |
+| **Firefox Add-ons** (desktop and Android) | [Get it from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/fadeshade/). Firefox 128 or later; updates are automatic. |
 
 ## Screenshots
 
@@ -181,6 +181,7 @@ Load the `dist/` folder as an unpacked extension.
 | `npm run test:e2e` | Make a test build (`dist-e2e/`) and load it in headless Chromium and check blur, reveal, captcha, disguise, history and panic on test pages (needs Playwright's Chromium: `npx playwright install chromium`) |
 | `npm run dev` / `npm run dev:ui` | Watch builds for the core scripts and the popup/options UI |
 | `npm run build:firefox` | Copy `dist/` to `dist-firefox/` with the Firefox manifest (run `npm run build` first) |
+| `npm run check:android` | Start `dist-firefox/background.js` without the APIs Firefox for Android lacks and run Panic |
 | `npm run i18n:check` | Check that every interface text is translated in `ext-ui/src/locales/` |
 | `npm run update-blocklist` | Refresh `assets/blocklist.txt` from the Steven Black list (a much smaller download is refused) |
 | `npm run release` | Refresh the bundled list, build, check `dist/` has no test-only code, and zip it as `fadeshade-<version>.zip`, with `fadeshade-firefox-<version>.zip` and a source ZIP for store review (`-- --keep-list` skips the refresh, `-- --check` only checks) |

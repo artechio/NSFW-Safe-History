@@ -412,5 +412,13 @@
     "many": "Se eliminaron {count} visitas coincidentes.",
     "other": "Se eliminaron {count} visitas coincidentes."
   },
-  "NSFW Safe History is now Fadeshade: same extension, same settings.": "NSFW Safe History ahora se llama Fadeshade: la misma extensión, la misma configuración."
+  "NSFW Safe History is now Fadeshade: same extension, same settings.": "NSFW Safe History ahora se llama Fadeshade: la misma extensión, la misma configuración.",
+  "History cleanup isn’t available here": "El borrado del historial no está disponible aquí",
+  "This browser doesn’t let extensions read or remove history. Blur, tab disguise and the panic button still work.": "Este navegador no permite que las extensiones lean ni eliminen el historial. El difuminado, el disfraz de pestañas y el botón de pánico siguen funcionando.",
+  "What Panic does besides closing filtered tabs.": "Lo que hace el botón de pánico además de cerrar las pestañas filtradas.",
+  "History access": "Acceso al historial",
+  "Not available in this browser": "No disponible en este navegador",
+  "Closes filtered tabs.": "Cierra las pestañas filtradas.",
+  "Closes {tabs}.": "Cierra {tabs}.",
+  "No tabs to close.": "No hay pestañas que cerrar."
 }

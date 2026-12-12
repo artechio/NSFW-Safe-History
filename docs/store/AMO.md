@@ -1,7 +1,7 @@
 # Submitting to addons.mozilla.org
 
 1. Sign in at https://addons.mozilla.org/developers/ and choose **Submit a New Add-on** → **On this site**.
-2. Upload `fadeshade-firefox-<version>.zip` from the GitHub release. Compatibility: **Firefox** only (not Firefox for Android: it has no history API).
+2. Upload `fadeshade-firefox-<version>.zip` from the GitHub release. Compatibility: tick both **Firefox** and **Firefox for Android** (from 3.1.0). On Android there is no history API, so only blur, tab disguise and Panic work; the extension hides the history options there.
 3. "Do you need to submit source code?" → **Yes**, and upload `fadeshade-source-<version>.zip` from the same release.
 4. Fill in the listing from [en.md](en.md). Category: **Privacy & Security**. License: **MIT**. Privacy policy: paste [PRIVACY.md](../../PRIVACY.md).
 5. Add the other languages later under **Edit Product Page**, switching the locale at the top.

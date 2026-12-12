@@ -25,7 +25,9 @@ function firefoxManifest(source) {
             strict_min_version: '128.0',
             // Nothing is collected or sent: the only downloads are the public domain lists.
             data_collection_permissions: { required: ['none'] }
-        }
+        },
+        // Firefox for Android: blur, tab disguise and Panic work; it has no history API.
+        gecko_android: { strict_min_version: '128.0' }
     };
     return manifest;
 }
