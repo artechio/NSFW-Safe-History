@@ -38,3 +38,9 @@ test('backup carries 2.2 settings', () => {
     assert.equal(restored.disguiseTabs, true);
     assert.equal(restored.siteDataOnClose, 'cache');
 });
+
+test('backups made by NSFW Safe History still import', () => {
+    assert.equal(BACKUP_FORMAT, 'fadeshade-settings');
+    const restored = parseBackup({ format: 'nsfw-safe-history-settings', settings: { nsfwThreshold: 0.8 } });
+    assert.equal(restored.nsfwThreshold, 0.8);
+});

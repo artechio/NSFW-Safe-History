@@ -1,6 +1,8 @@
 const { normalizeSettings } = require('./settings');
 
-const BACKUP_FORMAT = 'nsfw-safe-history-settings';
+const BACKUP_FORMAT = 'fadeshade-settings';
+// Backups made by NSFW Safe History (up to 2.x) still import.
+const OLD_BACKUP_FORMATS = ['nsfw-safe-history-settings'];
 const BACKUP_KEYS = [
     'enabled',
     'autoDeleteHistory',
@@ -53,7 +55,7 @@ function parseBackup(input) {
             throw new Error('Backup file is not valid JSON');
         }
     }
-    if (!raw || typeof raw !== 'object' || raw.format !== BACKUP_FORMAT) {
+    if (!raw || typeof raw !== 'object' || (raw.format !== BACKUP_FORMAT && !OLD_BACKUP_FORMATS.includes(raw.format))) {
         throw new Error('Not a Fadeshade backup');
     }
     const source = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};

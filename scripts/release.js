@@ -14,7 +14,7 @@ const args = new Set(process.argv.slice(2));
 const run = (command, commandArgs) => execFileSync(command, commandArgs, { cwd: root, stdio: 'inherit' });
 
 // Strings that exist only in the end-to-end test build (webpack --env e2e).
-const TEST_ONLY = ['E2E_FORGET_SETTINGS', 'E2E_BREAK_SYNC', 'e2e-nsfw', 'e2e-error', 'e2eBreakSync'];
+const TEST_ONLY = ['E2E_FORGET_SETTINGS', 'E2E_BREAK_SYNC', 'E2E_REOPEN_DB', 'e2e-nsfw', 'e2e-error', 'e2eBreakSync'];
 
 function checkDist(dist, required) {
     const manifest = JSON.parse(fs.readFileSync(path.join(dist, 'manifest.json'), 'utf8'));

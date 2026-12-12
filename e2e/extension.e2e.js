@@ -654,7 +654,7 @@ const BUNDLED = () => fs.readFileSync(path.resolve(__dirname, '..', 'assets', 'b
 
 async function idbKeys(ext) {
     return ext.evaluate(() => new Promise((resolve, reject) => {
-        const request = indexedDB.open('nsfw-safe-history', 1);
+        const request = indexedDB.open('fadeshade', 1);
         request.onsuccess = () => {
             const db = request.result;
             const keys = db.transaction('blocklist').objectStore('blocklist').getAllKeys();
@@ -907,7 +907,7 @@ test('when both downloads fail before the first one, the built-in list is used',
     try {
         // As on a new install or an update from 2.1: no main copy and no count yet.
         await ext.evaluate(() => new Promise((resolve, reject) => {
-            const request = indexedDB.open('nsfw-safe-history', 1);
+            const request = indexedDB.open('fadeshade', 1);
             request.onsuccess = () => {
                 const db = request.result;
                 const tx = db.transaction('blocklist', 'readwrite');
@@ -1037,7 +1037,7 @@ test('with the main list never downloaded, removing a source keeps adult domains
                 .split('\n').map(row => row.trim()).filter(row => row && !row.startsWith('#'));
             const sharedDomain = bundled[100];
             const db = await new Promise((resolve, reject) => {
-                const request = indexedDB.open('nsfw-safe-history', 1);
+                const request = indexedDB.open('fadeshade', 1);
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(request.error);
             });
@@ -1219,7 +1219,7 @@ test('the adult-site list from 2.1 is kept when the first downloads after the up
             const bundled = (await (await fetch(chrome.runtime.getURL('assets/blocklist.txt'))).text())
                 .split('\n').map(row => row.trim()).filter(row => row && !row.startsWith('#'));
             const db = await new Promise((resolve, reject) => {
-                const request = indexedDB.open('nsfw-safe-history', 1);
+                const request = indexedDB.open('fadeshade', 1);
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(request.error);
             });
@@ -1408,4 +1408,51 @@ test('on a phone the popup fits 320 px, has large targets and no pause until res
     assert.ok(choice.height >= 44, `a pause choice is ${choice.height} px tall`);
     assert.equal(await popup.getByRole('button', { name: 'Until restart' }).count(), 0);
     await popup.close();
+});
+
+test('the list database moves from its 2.x name once, and the old one is deleted', async () => {
+    const ext = await extensionPage();
+    // Reads every entry of a database, or (with entries) writes them, creating it if needed.
+    const idb = (name, entries) => ext.evaluate(([name, entries]) => new Promise((resolve, reject) => {
+        const request = indexedDB.open(name, 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('blocklist');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+            const db = request.result;
+            const tx = db.transaction('blocklist', 'readwrite');
+            const store = tx.objectStore('blocklist');
+            let result = null;
+            if (entries) for (const [key, value] of entries) store.put(value, key);
+            else {
+                const keys = store.getAllKeys();
+                const values = store.getAll();
+                values.onsuccess = () => { result = keys.result.map((key, i) => [key, values.result[i]]); };
+            }
+            tx.oncomplete = () => { db.close(); resolve(result); };
+            tx.onerror = () => reject(tx.error);
+        };
+    }), [name, entries]);
+    const remove = name => ext.evaluate(name => new Promise(resolve => {
+        const request = indexedDB.deleteDatabase(name);
+        request.onsuccess = request.onerror = request.onblocked = () => resolve();
+    }), name);
+    // Keep what the database holds now, to put it back afterwards.
+    const saved = await idb('fadeshade', null);
+    try {
+        await remove('fadeshade');
+        await idb('nsfw-safe-history', [
+            ['domains', ['moved.example', 'kept.example']],
+            ['source:https://lists.example.com/a.txt', ['extra.example']]
+        ]);
+        const reopened = await send(ext, { action: 'E2E_REOPEN_DB' });
+        assert.deepEqual(reopened.domains, ['moved.example', 'kept.example']);
+        assert.ok(reopened.keys.includes('source:https://lists.example.com/a.txt'));
+        const names = await ext.evaluate(async () => (await indexedDB.databases()).map(db => db.name));
+        assert.ok(!names.includes('nsfw-safe-history'), `old database still there: ${names}`);
+    } finally {
+        await remove('fadeshade');
+        await idb('fadeshade', saved);
+        await send(ext, { action: 'E2E_REOPEN_DB' });
+        await ext.close();
+    }
 });

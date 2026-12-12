@@ -1,7 +1,7 @@
 const { parseHosts, parseDomainList, acceptBlocklist, hostMatches, matchingEntry, isExcluded, siteKey, BLOCKLIST_URL, BLOCKLIST_MIRROR_URL, BLOCKLIST_INTERVAL_MS } = require('./lib/domains');
 const { SETTINGS_KEY, SNOOZE_MS, RESTART_SNOOZE_MS, normalizeWebUrl, normalizeSettings, historyScanStart, normalizeCleanRange, blurSettingsChanged, needsContentScript } = require('./lib/settings');
 const { isNsfwPrediction } = require('./lib/scores');
-const { readDomains, writeDomains, listKeys, deleteKeys } = require('./lib/blocklistDb');
+const { readDomains, writeDomains, listKeys, deleteKeys, reopenForTests } = require('./lib/blocklistDb');
 const { hostLooksLikeCaptcha, urlLooksLikeCaptcha } = require('./lib/captcha');
 const { LruCache } = require('./lib/lru');
 const { createClassifier, scriptLoader } = require('./lib/classifier');
@@ -1761,6 +1761,14 @@ function handleMessage(message, sender, sendResponse) {
         e2eBreakSync = Boolean(message.breakSync);
         sendResponse({ ok: true });
         return undefined;
+    }
+
+    // Test builds only: open the list database afresh (as after the update from 2.x) and
+    // report what is in it.
+    if (typeof __E2E__ !== 'undefined' && __E2E__ && message.action === 'E2E_REOPEN_DB') {
+        reopenForTests();
+        respond(listKeys().then(async keys => ({ keys, domains: await readDomains() })), sendResponse);
+        return true;
     }
 
     switch (message.action) {
