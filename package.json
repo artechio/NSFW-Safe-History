@@ -18,7 +18,8 @@
     "i18n:check": "node scripts/i18n.js",
     "update-blocklist": "node scripts/update-blocklist.js",
     "download-model": "node scripts/download-model.js",
-    "generate-icons": "node scripts/generate-icons.js"
+    "generate-icons": "node scripts/generate-icons.js",
+    "screenshots": "node scripts/screenshots.js"
   },
   "repository": {
     "type": "git",
