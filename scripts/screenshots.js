@@ -194,6 +194,11 @@ async function main() {
               <div class="l" style="font-size:18px">History cleaner &amp; NSFW blur</div></div>`],
             ['tile-large', 1400, 560, `<div class="row"><div><div class="b"><img class="i" src="${icon}" style="width:96px;height:96px"><div class="n" style="font-size:64px">Fadeshade</div></div>
               <div class="l" style="font-size:30px;margin-top:22px">Adult sites leave your history.<br><span>NSFW images blur on your device.</span></div></div>
+              <img class="p" src="${dataUrl('popup.png')}"></div>`],
+            // GitHub's social preview (Settings → Social preview), 1280×640.
+            ['social-preview', 1280, 640, `<div class="row"><div><div class="b"><img class="i" src="${icon}" style="width:96px;height:96px"><div class="n" style="font-size:64px">Fadeshade</div></div>
+              <div class="l" style="font-size:30px;margin-top:22px">Adult sites leave your history.<br><span>NSFW images blur on your device.</span></div>
+              <div class="l" style="font-size:20px;margin-top:34px;color:#8b9096">Edge · Chrome · Firefox &nbsp;·&nbsp; open source</div></div>
               <img class="p" src="${dataUrl('popup.png')}"></div>`]
         ];
         for (const [name, width, height, body] of tiles) {
