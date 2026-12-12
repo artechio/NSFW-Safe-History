@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/icon128.png" width="96" alt="Fadeshade icon">
+<img src="docs/store/screenshots/tile-large.png" alt="Fadeshade: adult sites leave your history, NSFW images blur on your device">
 
 # Fadeshade
 
@@ -9,11 +9,12 @@
 **Keep adult sites out of your browser history, and blur NSFW images on your own device.**
 
 [![Microsoft Edge Add-ons](https://img.shields.io/badge/Edge%20Add--ons-Install-0078D4?logo=microsoftedge&logoColor=white)](https://microsoftedge.microsoft.com/addons/detail/nsfw-safe-history/ajhlgoaigfcfjlhmkghchilnponmdfoa)
+[![Firefox Add-ons](https://img.shields.io/badge/Firefox%20Add--ons-Install-FF7139?logo=firefoxbrowser&logoColor=white)](https://addons.mozilla.org/firefox/addon/fadeshade/)
 [![Latest release](https://img.shields.io/github/v/release/artechio/fadeshade?label=release)](https://github.com/artechio/fadeshade/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/artechio/fadeshade/build-extension.yml?branch=main&label=build)](https://github.com/artechio/fadeshade/actions/workflows/build-extension.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Install](#install) · [Features](#features) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Changelog](CHANGELOG.md)
+[Install](#install) · [Screenshots](#screenshots) · [Features](#features) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -46,7 +47,14 @@ Works in Microsoft Edge (desktop and Android), Chrome, Brave, Opera, Vivaldi and
 | --- | --- |
 | **Microsoft Edge Add-ons** (recommended) | [Get it from the store](https://microsoftedge.microsoft.com/addons/detail/nsfw-safe-history/ajhlgoaigfcfjlhmkghchilnponmdfoa). Updates are automatic. |
 | **GitHub Release** (any Chromium browser) | Download `fadeshade-*.zip` from the [latest release](https://github.com/artechio/fadeshade/releases/latest) and unzip it. Open `edge://extensions` or `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick the folder that contains `manifest.json`. |
-| **Firefox** (desktop, to try it) | Download `fadeshade-firefox-*.zip` from the [latest release](https://github.com/artechio/fadeshade/releases/latest). Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and pick the ZIP. It stays until Firefox restarts. |
+| **Firefox Add-ons** (desktop) | [Get it from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/fadeshade/). Firefox 128 or later; updates are automatic. |
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Adult sites leave your history as you browse](docs/store/screenshots/1-history.png) | ![NSFW images blurred on your device](docs/store/screenshots/2-blur.png) |
+| ![Panic: one click, nothing left on screen](docs/store/screenshots/3-panic.png) | ![Your sites, your rules](docs/store/screenshots/4-settings.png) |
 
 ## Features
 
