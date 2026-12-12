@@ -2,9 +2,26 @@
 
 All notable changes to NSFW Safe History are documented here.
 
+## [2.6.1] — 2026-12-12
+
+The version for the store after 2.1.1 (2.5.5 and 2.6.0 were never uploaded).
+
+### Fixed
+- **Updating from 2.1 while sync storage misbehaves:** the copy of your 2.1 settings is given up only after failing on three separate starts spread over at least a day (in 2.6.0, three automatic retries within seconds were enough). Even then the old synced copy is kept, and Self-check can remove it
+- Changes made while the 2.1 settings can't be read survive a restart of the extension's service worker
+- **The synced copy is removed two weeks after the move,** so another device still on 2.1 keeps its settings meanwhile. Self-check shows the date and can remove it at once
+- **Panic in a private window** with the built-in quiet page: the private window now gets a blank tab. Before, it closed and the quiet page opened in a normal window
+- **Forget now** removes history only when automatic removal is on, and a filtered tab that's still open keeps its current page, so “clear site data when the tab closes” still works for it
+- **The Panic preview** counts only pages still in your history, and is hidden while settings are locked or the removal counts are switched off
+- The update card says when your earlier settings couldn't be read
+
+### Changed
+- **On phones:** Panic and the pause choices are larger touch targets, the welcome card sits below Panic, and “Until restart” isn't offered (the system restarts the browser too often for it to mean much)
+- End-to-end tests now load the pages' real stylesheet, check the phone layout at 320 px, and run Panic in a private window
+
 ## [2.6.0] — 2026-12-12
 
-The version for the store after 2.1.1 (2.5.5 was never uploaded).
+Not uploaded to the store; see 2.6.1.
 
 ### Added
 - **Panic comes first in the popup**, as one tap, with a preview below it: how many tabs it would close and how many pages it would remove (counts only, worked out when the popup opens)
@@ -23,7 +40,7 @@ The version for the store after 2.1.1 (2.5.5 was never uploaded).
 - The bundled adult-site list is refreshed (76,838 domains)
 
 ### Note
-- Settings are removed from your browser account once copied, so another device still on 2.1 stops getting them. Update that device too, or export a backup first
+- Settings are removed from your browser account once copied, so another device still on 2.1 stops getting them. Update that device too, or export a backup first (2.6.1 waits two weeks)
 
 ## [2.5.5] — 2026-12-11
 

@@ -6,7 +6,8 @@ const SETTINGS_KEY = 'settings';
 const SITE_DATA_MODES = ['off', 'cache', 'all'];
 const DISGUISE_ICONS = ['blank', 'document', 'search'];
 const SNOOZE_MS = 15 * 60 * 1000;
-// "Until I restart the browser" still ends after a day: phones rarely restart the browser.
+// "Until I restart the browser" still ends after a day, in case the browser stays open. Phones
+// restart the browser often on their own, so the popup doesn't offer it there.
 const RESTART_SNOOZE_MS = 24 * 60 * 60 * 1000;
 
 const DEFAULT_SETTINGS = {

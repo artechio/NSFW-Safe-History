@@ -96,7 +96,7 @@ function plural(count: number, one: string, many: string) {
 
 // "Closes 2 tabs · removes 14 pages" — counts only, worked out when the popup opens.
 function previewLine(preview: PanicPreview | null) {
-  if (!preview?.ok) return "Closes filtered tabs and cleans the last 24 hours."
+  if (!preview?.ok || preview.hidden) return "Closes filtered tabs and cleans the last 24 hours."
   const tabs = Number(preview.tabs) || 0
   const pages = Number(preview.pages) || 0
   const parts = [
@@ -106,10 +106,12 @@ function previewLine(preview: PanicPreview | null) {
   return `${parts.join(" · ")}.`
 }
 
-const SNOOZE_CHOICES: { value: number | "restart"; label: string }[] = [
+// "Until restart" isn't offered on phones: the system restarts the browser often, so the pause
+// could end within minutes.
+const SNOOZE_CHOICES: { value: number | "restart"; label: string; desktopOnly?: boolean }[] = [
   { value: 15, label: "15 min" },
   { value: 60, label: "1 hour" },
-  { value: "restart", label: "Until restart" },
+  { value: "restart", label: "Until restart", desktopOnly: true },
 ]
 
 export function PopupApp() {
@@ -459,44 +461,10 @@ export function PopupApp() {
           </p>
         ) : null}
 
-        {welcome && !loading ? (
-          <div
-            className="bg-muted/50 flex flex-col gap-1.5 rounded-lg px-3 py-2"
-            role="status"
-            aria-label={welcome.reason === "install" ? "Getting started" : "What’s new"}
-          >
-            <p className="text-[12px] font-medium leading-snug">
-              {welcome.reason === "install"
-                ? "Visits to adult sites now leave your history as you browse."
-                : `Updated from ${welcome.from || "an earlier version"}.`}
-            </p>
-            <p className="text-muted-foreground text-[11px] leading-snug">
-              {welcome.reason === "install"
-                ? "Panic closes those tabs in one tap. Blur, a passcode lock and more are in Settings."
-                : "Your settings now live on this device only, no longer in your browser account. New: a quiet safe page for Panic, more pause choices and a self-check in Settings."}
-            </p>
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  onDismissWelcome()
-                  chrome.runtime.openOptionsPage()
-                }}
-              >
-                Open Settings
-              </Button>
-              <Button size="sm" variant="ghost" onClick={onDismissWelcome}>
-                Got it
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
         <div className="flex flex-col gap-1">
           <Button
             variant="destructive"
-            className="w-full"
+            className={mobile ? "h-12 w-full text-sm" : "h-9 w-full"}
             disabled={panicking || loading}
             onClick={onPanic}
             title="Close every filtered tab and clean the last 24 hours of history"
@@ -519,6 +487,48 @@ export function PopupApp() {
             {previewLine(preview)}
           </p>
         </div>
+
+        {welcome && !loading ? (
+          <div
+            className="bg-muted/50 flex flex-col gap-1.5 rounded-lg px-3 py-2"
+            role="status"
+            aria-label={welcome.reason === "install" ? "Getting started" : "What’s new"}
+          >
+            <p className="text-[12px] font-medium leading-snug">
+              {welcome.reason === "install"
+                ? "Visits to adult sites now leave your history as you browse."
+                : `Updated from ${welcome.from || "an earlier version"}.`}
+            </p>
+            <p className="text-muted-foreground text-[11px] leading-snug">
+              {welcome.reason === "install"
+                ? "Panic closes those tabs in one tap. Blur, a passcode lock and more are in Settings."
+                : welcome.migration === "unreadable"
+                  ? "Your earlier settings couldn’t be read, so the defaults are in use. Check your site lists in Settings, or import a backup."
+                  : "Your settings are now kept on this device instead of your browser account. New: a quiet safe page for Panic, more pause choices and a self-check in Settings."}
+            </p>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                className={mobile ? "h-10 px-4" : undefined}
+                onClick={() => {
+                  onDismissWelcome()
+                  chrome.runtime.openOptionsPage()
+                }}
+              >
+                Open Settings
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className={mobile ? "h-10 px-4" : undefined}
+                onClick={onDismissWelcome}
+              >
+                Got it
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         <Card size="sm" className="gap-0 py-2.5">
           <CardHeader className="gap-0.5">
@@ -742,12 +752,16 @@ export function PopupApp() {
             </Button>
           ) : null}
           {enabled && pauseChoices ? (
-            <div className="grid grid-cols-3 gap-2 px-1" aria-label="Pause for">
-              {SNOOZE_CHOICES.map((choice) => (
+            <div
+              className={mobile ? "grid grid-cols-2 gap-2 px-1" : "grid grid-cols-3 gap-2 px-1"}
+              aria-label="Pause for"
+            >
+              {SNOOZE_CHOICES.filter((choice) => !(mobile && choice.desktopOnly)).map((choice) => (
                 <Button
                   key={String(choice.value)}
                   size="sm"
                   variant="outline"
+                  className={mobile ? "h-11" : undefined}
                   onClick={() => onSnooze(choice.value)}
                 >
                   {choice.label}

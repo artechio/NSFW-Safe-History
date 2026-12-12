@@ -1069,16 +1069,26 @@ test('with the main list never downloaded, removing a source keeps adult domains
 
 // ---- 2.5.5 ----
 
+async function until(check, { timeout = 10000, message = 'condition' } = {}) {
+    const end = Date.now() + timeout;
+    for (;;) {
+        if (await check()) return;
+        if (Date.now() > end) throw new Error(`Timed out waiting for ${message}`);
+        await new Promise(resolve => setTimeout(resolve, 100));
+    }
+}
+
 async function seedOldSyncedSettings(ext) {
     await ext.evaluate(async () => {
         // 2.1 kept each setting as its own key in sync storage. Set first: removing the stored
         // settings makes the worker read them again straight away.
         await chrome.storage.sync.set({ customDomains: ['legacy.example.org'], excludedSites: [], blurEnabled: true, blurIntensity: 33 });
-        await chrome.storage.local.remove(['settings', 'syncMigratedAt', 'syncMigration', 'syncReadFailures', 'syncClearPending']);
+        await chrome.storage.local.remove(['settings', 'syncMigratedAt', 'syncMigration', 'syncReadFailures', 'syncFirstFailureAt', 'syncClearAfter']);
+        await chrome.storage.session.remove('unsavedSettings');
     });
 }
 
-test('an update from 2.1 copies the synced settings to this device and removes the synced copy', async () => {
+test('an update from 2.1 copies the synced settings to this device and removes the synced copy two weeks later', async () => {
     const ext = await extensionPage();
     const before = await send(ext, { action: 'GET_SETTINGS' });
     await seedOldSyncedSettings(ext);
@@ -1088,12 +1098,24 @@ test('an update from 2.1 copies the synced settings to this device and removes t
     assert.deepEqual(settings.customDomains, ['legacy.example.org']);
     assert.equal(settings.blurIntensity, 33);
     const stored = await ext.evaluate(async () => ({
-        local: await chrome.storage.local.get(['settings', 'syncMigratedAt']),
+        local: await chrome.storage.local.get(['settings', 'syncMigratedAt', 'syncClearAfter']),
         sync: await chrome.storage.sync.get(null)
     }));
     assert.deepEqual(stored.local.settings.customDomains, ['legacy.example.org']);
     assert.ok(stored.local.syncMigratedAt);
-    assert.deepEqual(stored.sync, {}, 'the synced copy is gone');
+    assert.ok(Math.abs(stored.local.syncClearAfter - Date.now() - 14 * 86400000) < 60000, 'removal is two weeks away');
+    assert.deepEqual(stored.sync.customDomains, ['legacy.example.org'], 'another device on 2.1 keeps its settings for now');
+    // Two weeks later, at the next start:
+    await ext.evaluate(() => chrome.storage.local.set({ syncClearAfter: Date.now() - 1000 }));
+    await send(ext, { action: 'E2E_FORGET_SETTINGS' });
+    await send(ext, { action: 'GET_SETTINGS' });
+    await until(async () => {
+        const state = await ext.evaluate(async () => ({
+            sync: Object.keys(await chrome.storage.sync.get(null)).length,
+            after: (await chrome.storage.local.get('syncClearAfter')).syncClearAfter
+        }));
+        return state.sync === 0 && !state.after;
+    }, { message: 'the synced copy to go' });
     await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: before.customDomains, blurIntensity: before.blurIntensity } });
     await ext.close();
 });
@@ -1115,20 +1137,12 @@ test('if the old synced settings can\'t be read, defaults never replace them', a
     assert.deepEqual(settings.customDomains, ['legacy.example.org']);
     local = await ext.evaluate(() => chrome.storage.local.get('settings'));
     assert.deepEqual(local.settings.customDomains, ['legacy.example.org']);
+    await send(ext, { action: 'CLEAR_OLD_SYNC' });
     await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: before.customDomains, blurIntensity: before.blurIntensity } });
     await ext.close();
 });
 
 // ---- 2.6.0 ----
-
-async function until(check, { timeout = 10000, message = 'condition' } = {}) {
-    const end = Date.now() + timeout;
-    for (;;) {
-        if (await check()) return;
-        if (Date.now() > end) throw new Error(`Timed out waiting for ${message}`);
-        await new Promise(resolve => setTimeout(resolve, 100));
-    }
-}
 
 test('changes made while the old synced settings are unreadable are kept when the copy works', async () => {
     const ext = await extensionPage();
@@ -1150,46 +1164,46 @@ test('changes made while the old synced settings are unreadable are kept when th
     const local = await ext.evaluate(() => chrome.storage.local.get(['settings', 'syncMigration']));
     assert.equal(local.settings.blurIntensity, 21);
     assert.equal(local.syncMigration, 'copied');
+    await send(ext, { action: 'CLEAR_OLD_SYNC' });
     await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: before.customDomains, blurIntensity: before.blurIntensity } });
     await ext.close();
 });
 
-test('after three failed reads the old synced settings are given up and the settings are stored', async () => {
+test('the old synced settings are given up only after failing on three starts over a day, and are then kept', async () => {
     const ext = await extensionPage();
     const before = await send(ext, { action: 'GET_SETTINGS' });
     await send(ext, { action: 'E2E_FORGET_SETTINGS', breakSync: true });
     await seedOldSyncedSettings(ext);
     await ext.waitForTimeout(300);
     await send(ext, { action: 'E2E_FORGET_SETTINGS', breakSync: true });
-    await ext.evaluate(() => chrome.storage.local.remove('syncReadFailures'));
+    await ext.evaluate(() => chrome.storage.local.remove(['syncReadFailures', 'syncFirstFailureAt']));
+    // Start 1: several saves count once.
     await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurIntensity: 22 } });
     await send(ext, { action: 'UPDATE_SETTINGS', settings: { showStats: true } });
-    assert.equal((await ext.evaluate(() => chrome.storage.local.get('settings'))).settings, undefined);
+    // Starts 2 and 3 (a restarted worker keeps the change made meanwhile).
+    await send(ext, { action: 'E2E_FORGET_SETTINGS', breakSync: true });
+    assert.equal((await send(ext, { action: 'GET_SETTINGS' })).blurIntensity, 22, 'kept across a worker restart');
+    await send(ext, { action: 'E2E_FORGET_SETTINGS', breakSync: true });
     await send(ext, { action: 'UPDATE_SETTINGS', settings: { showBadge: true } });
-    const local = await ext.evaluate(() => chrome.storage.local.get(['settings', 'syncMigration', 'syncClearPending']));
+    let local = await ext.evaluate(() => chrome.storage.local.get(['settings', 'syncReadFailures']));
+    assert.equal(local.syncReadFailures, 3);
+    assert.equal(local.settings, undefined, 'three failures within minutes aren\'t enough');
+    // A day later, it gives up: your changes are stored and the old copy is left alone.
+    await ext.evaluate(() => chrome.storage.local.set({ syncFirstFailureAt: Date.now() - 25 * 60 * 60 * 1000 }));
+    await send(ext, { action: 'E2E_FORGET_SETTINGS', breakSync: true });
+    await send(ext, { action: 'GET_SETTINGS' });
+    local = await ext.evaluate(() => chrome.storage.local.get(['settings', 'syncMigration', 'syncClearAfter']));
     assert.equal(local.settings.blurIntensity, 22, 'changes made meanwhile are stored');
     assert.equal(local.syncMigration, 'unreadable');
-    await until(async () => Object.keys(await ext.evaluate(() => chrome.storage.sync.get(null))).length === 0, { message: 'the synced copy to go' });
+    assert.equal(local.syncClearAfter, undefined);
+    assert.deepEqual((await ext.evaluate(() => chrome.storage.sync.get(null))).customDomains, ['legacy.example.org'], 'the unread copy is kept');
+    // Self-check can remove it.
     await send(ext, { action: 'E2E_FORGET_SETTINGS' });
+    const check = await send(ext, { action: 'SELF_CHECK' });
+    assert.ok(check.migration.syncKeys > 0);
+    assert.equal((await send(ext, { action: 'CLEAR_OLD_SYNC' })).ok, true);
+    assert.deepEqual(await ext.evaluate(() => chrome.storage.sync.get(null)), {});
     await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: before.customDomains, blurIntensity: before.blurIntensity } });
-    await ext.close();
-});
-
-test('a synced copy left behind by a stopped worker is removed at the next start', async () => {
-    const ext = await extensionPage();
-    await ext.evaluate(async () => {
-        await chrome.storage.sync.set({ customDomains: ['leftover.example.org'] });
-        await chrome.storage.local.set({ syncClearPending: true });
-    });
-    await send(ext, { action: 'E2E_FORGET_SETTINGS' });
-    await send(ext, { action: 'GET_SETTINGS' });
-    await until(async () => {
-        const state = await ext.evaluate(async () => ({
-            sync: Object.keys(await chrome.storage.sync.get(null)).length,
-            pending: (await chrome.storage.local.get('syncClearPending')).syncClearPending
-        }));
-        return state.sync === 0 && !state.pending;
-    }, { message: 'the leftover synced copy to go' });
     await ext.close();
 });
 
@@ -1274,10 +1288,18 @@ test('the panic preview gives counts only and changes nothing', async () => {
     const preview = await send(ext, { action: 'PANIC_PREVIEW' });
     assert.equal(preview.ok, true);
     assert.ok(preview.tabs >= 1);
-    assert.ok(preview.pages >= 1);
+    // The visit was removed as it happened, so there's nothing left to count.
+    await until(async () => (await ext.evaluate(() => chrome.history.search({ text: 'gallery.html?preview', startTime: 0 }))).length === 0, { message: 'the visit to go' });
+    assert.equal((await send(ext, { action: 'PANIC_PREVIEW' })).pages, 0, 'only pages still in history are counted');
     assert.equal(preview.safePage, 'blank');
     assert.ok(!JSON.stringify(preview).includes('example.com'), 'no addresses');
     assert.equal(tab.isClosed(), false);
+    // Hidden like the other counts.
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { showStats: false } });
+    const hidden = await send(ext, { action: 'PANIC_PREVIEW' });
+    assert.equal(hidden.hidden, true);
+    assert.equal(hidden.tabs, undefined);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { showStats: true } });
     await tab.close();
     await ext.close();
 });
@@ -1330,7 +1352,12 @@ test('the self-check reports names and counts, and "Forget now" drops the page l
     assert.ok(!JSON.stringify(check).includes(FILTERED), 'no addresses');
     const forgot = await send(ext, { action: 'FORGET_NOW' });
     assert.equal(forgot.ok, true);
-    assert.ok(!(await sessionKeys()).includes('sweepByTab'));
+    // The open tab keeps only its current page, for clean-up when it closes.
+    const sweep = await worker.evaluate(async () => (await chrome.storage.session.get('sweepByTab')).sweepByTab || {});
+    const lists = Object.values(sweep);
+    assert.equal(lists.length, 1);
+    assert.equal(lists[0].length, 1);
+    assert.ok(lists[0][0].endsWith('?selfcheck'));
     // The Settings page runs it too.
     await ext.getByRole('button', { name: 'Run self-check' }).click();
     await ext.getByText('Adult-site list', { exact: true }).last().waitFor();
@@ -1351,6 +1378,9 @@ test('the popup puts Panic first with a preview, offers pause choices and shows 
         return Boolean(panicButton && filterTitle && (panicButton.compareDocumentPosition(filterTitle) & Node.DOCUMENT_POSITION_FOLLOWING));
     });
     assert.ok(order, 'Panic comes before the site controls');
+    // With the real stylesheet, Panic is a comfortable target.
+    const panicBox = await popup.getByRole('button', { name: 'Panic', exact: true }).boundingBox();
+    assert.ok(panicBox.height >= 36, `Panic is ${panicBox.height} px tall`);
     await popup.getByRole('button', { name: 'Got it' }).click();
     await until(async () => !(await ext.evaluate(() => chrome.storage.local.get('welcome'))).welcome, { message: 'the card to be dismissed' });
     await popup.getByRole('button', { name: 'Pause…' }).click();
@@ -1360,4 +1390,22 @@ test('the popup puts Panic first with a preview, offers pause choices and shows 
     await until(async () => (await send(ext, { action: 'GET_SETTINGS' })).enabled === true, { message: 'resume' });
     await popup.close();
     await ext.close();
+});
+
+test('on a phone the popup fits 320 px, has large targets and no pause until restart', async () => {
+    const popup = await context.newPage();
+    await popup.addInitScript(() => {
+        Object.defineProperty(navigator, 'userAgentData', { get: () => ({ mobile: true }) });
+    });
+    await popup.setViewportSize({ width: 320, height: 700 });
+    await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await popup.getByRole('button', { name: 'Panic', exact: true }).waitFor();
+    assert.ok(await popup.evaluate(() => document.documentElement.scrollWidth <= 320), 'no sideways scroll at 320 px');
+    const panicBox = await popup.getByRole('button', { name: 'Panic', exact: true }).boundingBox();
+    assert.ok(panicBox.height >= 44, `Panic is ${panicBox.height} px tall`);
+    await popup.getByRole('button', { name: 'Pause…' }).click();
+    const choice = await popup.getByRole('button', { name: '1 hour' }).boundingBox();
+    assert.ok(choice.height >= 44, `a pause choice is ${choice.height} px tall`);
+    assert.equal(await popup.getByRole('button', { name: 'Until restart' }).count(), 0);
+    await popup.close();
 });
