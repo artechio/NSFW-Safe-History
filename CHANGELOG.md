@@ -2,6 +2,16 @@
 
 All notable changes to Fadeshade (formerly NSFW Safe History) are documented here.
 
+## [3.1.0] — 2026-12-12
+
+### Added
+- **Firefox for Android (128 or later):** the Firefox build now installs there. Blur, tab disguise and the panic button (closing filtered tabs, muting, the safe page) work. Firefox for Android doesn't let extensions read or remove history, so the history cleanup, search cleanup and cleanup counts are hidden there, Settings says so, and Panic only closes tabs. Settings also hides the right-click menu and downloads options where the browser has no such API
+- A CI check (`npm run check:android`) starts the Firefox build's background script without the history, menus, shortcuts, windows, downloads and offscreen APIs and runs Panic
+
+### Fixed
+- In Firefox, “Rate extension” opens the add-on's page on addons.mozilla.org instead of the Edge store
+- On Firefox for Android the extension no longer stops at start: 3.0.0 used the history API before checking it was there
+
 ## [3.0.0] — 2026-12-12
 
 ### Changed

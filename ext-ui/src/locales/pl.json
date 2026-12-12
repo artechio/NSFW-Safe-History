@@ -433,5 +433,13 @@
     "many": "Usunięto {count} pasujących wizyt.",
     "other": "Usunięto {count} pasującej wizyty."
   },
-  "NSFW Safe History is now Fadeshade: same extension, same settings.": "NSFW Safe History to teraz Fadeshade: to samo rozszerzenie, te same ustawienia."
+  "NSFW Safe History is now Fadeshade: same extension, same settings.": "NSFW Safe History to teraz Fadeshade: to samo rozszerzenie, te same ustawienia.",
+  "History cleanup isn’t available here": "Czyszczenie historii jest tu niedostępne",
+  "This browser doesn’t let extensions read or remove history. Blur, tab disguise and the panic button still work.": "Ta przeglądarka nie pozwala rozszerzeniom odczytywać ani usuwać historii. Rozmycie, maskowanie kart i przycisk paniki nadal działają.",
+  "What Panic does besides closing filtered tabs.": "Co robi Panika oprócz zamykania filtrowanych kart.",
+  "History access": "Dostęp do historii",
+  "Not available in this browser": "Niedostępne w tej przeglądarce",
+  "Closes filtered tabs.": "Zamyka filtrowane karty.",
+  "Closes {tabs}.": "Zamyka: {tabs}.",
+  "No tabs to close.": "Brak kart do zamknięcia."
 }

@@ -10,6 +10,7 @@ test('the Firefox manifest uses a background page, drops offscreen and has a fix
     assert.equal(firefox.minimum_chrome_version, undefined);
     assert.equal(firefox.browser_specific_settings.gecko.id, GECKO_ID);
     assert.deepEqual(firefox.browser_specific_settings.gecko.data_collection_permissions, { required: ['none'] });
+    assert.equal(firefox.browser_specific_settings.gecko_android.strict_min_version, '128.0');
     assert.equal(firefox.options_ui.page, manifest.options_page);
     assert.equal(firefox.version, manifest.version);
     // The Chromium manifest itself is left alone.

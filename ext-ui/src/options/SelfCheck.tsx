@@ -163,6 +163,8 @@ function partRows(check: SelfCheck): Row[] {
           .filter(Boolean)
           .join(", ") || t("none granted"),
     })
+    if (caps.history === false)
+      rows.push({ label: t("History access"), value: t("Not available in this browser") })
     if (caps.hostAccess === false)
       rows.push({ label: t("Access to websites"), value: t("Not allowed"), problem: true })
     if (caps.incognitoAllowed !== null)

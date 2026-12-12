@@ -179,6 +179,8 @@ export type PanicPreview = {
   tabs?: number
   pages?: number
   safePage?: "blank" | "builtin" | "custom"
+  // false where the browser has no history API (Firefox for Android).
+  history?: boolean
   // Counts are hidden while settings are locked or removal counts are switched off.
   hidden?: boolean
   error?: string
@@ -201,6 +203,8 @@ export type Capabilities = {
   incognitoAllowed: boolean | null
   shortcuts: boolean
   contextMenus: boolean
+  history?: boolean
+  downloadsApi?: boolean
   pageScripts: boolean
   siteDataCache?: boolean
   hostAccess?: boolean

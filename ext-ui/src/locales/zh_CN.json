@@ -370,5 +370,13 @@
   "Removed {count} matching visit.|Removed {count} matching visits.": {
     "other": "已删除 {count} 条匹配的访问记录。"
   },
-  "NSFW Safe History is now Fadeshade: same extension, same settings.": "NSFW Safe History 现已更名为 Fadeshade：还是同一个扩展，设置保持不变。"
+  "NSFW Safe History is now Fadeshade: same extension, same settings.": "NSFW Safe History 现已更名为 Fadeshade：还是同一个扩展，设置保持不变。",
+  "History cleanup isn’t available here": "此处无法清理历史记录",
+  "This browser doesn’t let extensions read or remove history. Blur, tab disguise and the panic button still work.": "此浏览器不允许扩展读取或删除历史记录。模糊、标签页伪装和紧急隐藏按钮仍可正常使用。",
+  "What Panic does besides closing filtered tabs.": "除了关闭被过滤的标签页外，紧急隐藏还会执行的操作。",
+  "History access": "历史记录访问",
+  "Not available in this browser": "此浏览器不支持",
+  "Closes filtered tabs.": "关闭被过滤的标签页。",
+  "Closes {tabs}.": "关闭 {tabs}。",
+  "No tabs to close.": "没有要关闭的标签页。"
 }

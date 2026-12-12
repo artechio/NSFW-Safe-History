@@ -14,4 +14,4 @@ The name always starts with "Fadeshade" (from `extName`, at most 45 characters).
 
 ## Screenshots
 
-`screenshots/` holds four 1280×800 images for both stores (AMO and Edge accept that size), and the Edge promotional tiles `tile-small.png` (440×280) and `tile-large.png` (1400×560). `npm run build && npm run screenshots` makes them again, together with the README screenshots in `docs/screenshots/`.
+`screenshots/` holds four 1280×800 images for both stores (AMO and Edge accept that size), the Edge promotional tiles `tile-small.png` (440×280) and `tile-large.png` (1400×560), and `social-preview.png` (1280×640) for the GitHub repo (Settings → Social preview). `npm run build && npm run screenshots` makes them again, together with the README screenshots in `docs/screenshots/`.

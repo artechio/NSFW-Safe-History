@@ -167,6 +167,10 @@ export function OptionsApp() {
   const [pageScripts, setPageScripts] = useState(true)
   const [siteDataCache, setSiteDataCache] = useState(true)
   const [firefox, setFirefox] = useState(false)
+  // Firefox for Android has no history, downloads or right-click menu APIs.
+  const [historyApi, setHistoryApi] = useState(true)
+  const [downloadsApi, setDownloadsApi] = useState(true)
+  const [contextMenusApi, setContextMenusApi] = useState(true)
   const [hostAccess, setHostAccess] = useState(true)
   const [listStatus, setListStatus] = useState<BlocklistStatus | null>(null)
   const [disguiseTitle, setDisguiseTitle] = useState("")
@@ -332,6 +336,9 @@ export function OptionsApp() {
         setSiteDataCache(caps.siteDataCache !== false)
         setFirefox(caps.browser === "firefox")
         setHostAccess(caps.hostAccess !== false)
+        setHistoryApi(caps.history !== false)
+        setDownloadsApi(caps.downloadsApi !== false)
+        setContextMenusApi(caps.contextMenus !== false)
       })
       .catch(() => {})
     getBlocklistStatus()
@@ -706,6 +713,19 @@ export function OptionsApp() {
           </Card>
         ) : null}
 
+        {historyApi ? null : (
+          <Card size="sm" className="gap-3 py-3">
+            <CardHeader>
+              <CardTitle>{t("History cleanup isn’t available here")}</CardTitle>
+              <CardDescription>
+                {t(
+                  "This browser doesn’t let extensions read or remove history. Blur, tab disguise and the panic button still work.",
+                )}
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        )}
+
         {incognitoAllowed === false ? (
           <Card size="sm" className="gap-3 py-3">
             <CardHeader>
@@ -756,29 +776,31 @@ export function OptionsApp() {
                 />
               </Field>
 
-              <Field orientation="horizontal" className="justify-between gap-4">
-                <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="autoDeleteHistory">
-                    {t("Automatically remove matching visits")}
-                  </FieldLabel>
-                  <FieldDescription>
-                    {t(
-                      "Remove visits to sites on the adult-site list and sites you add. Other visits stay in your history.",
-                    )}
-                  </FieldDescription>
-                </FieldContent>
-                <Switch
-                  id="autoDeleteHistory"
-                  className="shrink-0"
-                  checked={settings.autoDeleteHistory}
-                  onCheckedChange={(checked) =>
-                    persistToggle(
-                      { autoDeleteHistory: checked },
-                      { ...settings, autoDeleteHistory: checked },
-                    )
-                  }
-                />
-              </Field>
+              {historyApi ? (
+                <Field orientation="horizontal" className="justify-between gap-4">
+                  <FieldContent className="min-w-0">
+                    <FieldLabel htmlFor="autoDeleteHistory">
+                      {t("Automatically remove matching visits")}
+                    </FieldLabel>
+                    <FieldDescription>
+                      {t(
+                        "Remove visits to sites on the adult-site list and sites you add. Other visits stay in your history.",
+                      )}
+                    </FieldDescription>
+                  </FieldContent>
+                  <Switch
+                    id="autoDeleteHistory"
+                    className="shrink-0"
+                    checked={settings.autoDeleteHistory}
+                    onCheckedChange={(checked) =>
+                      persistToggle(
+                        { autoDeleteHistory: checked },
+                        { ...settings, autoDeleteHistory: checked },
+                      )
+                    }
+                  />
+                </Field>
+              ) : null}
             </FieldGroup>
           </CardContent>
         </Card>
@@ -876,48 +898,52 @@ export function OptionsApp() {
                 />
               </Field>
 
-              <Field orientation="horizontal" className="justify-between gap-4">
-                <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="showStats">
-                    {t("Show cleanup counts in the popup")}
-                  </FieldLabel>
-                  <FieldDescription>
-                    {t("Turn off if you’d rather nobody sees how many visits were removed.")}
-                  </FieldDescription>
-                </FieldContent>
-                <Switch
-                  id="showStats"
-                  className="shrink-0"
-                  checked={settings.showStats}
-                  onCheckedChange={(checked) =>
-                    persistToggle({ showStats: checked }, { ...settings, showStats: checked })
-                  }
-                />
-              </Field>
+              {historyApi ? (
+                <Field orientation="horizontal" className="justify-between gap-4">
+                  <FieldContent className="min-w-0">
+                    <FieldLabel htmlFor="showStats">
+                      {t("Show cleanup counts in the popup")}
+                    </FieldLabel>
+                    <FieldDescription>
+                      {t("Turn off if you’d rather nobody sees how many visits were removed.")}
+                    </FieldDescription>
+                  </FieldContent>
+                  <Switch
+                    id="showStats"
+                    className="shrink-0"
+                    checked={settings.showStats}
+                    onCheckedChange={(checked) =>
+                      persistToggle({ showStats: checked }, { ...settings, showStats: checked })
+                    }
+                  />
+                </Field>
+              ) : null}
 
-              <Field orientation="horizontal" className="justify-between gap-4">
-                <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="showContextMenu">
-                    {t("Show the right-click menu")}
-                  </FieldLabel>
-                  <FieldDescription>
-                    {t(
-                      "Adds this extension’s entries to the menu on every page. Turn off on a shared computer.",
-                    )}
-                  </FieldDescription>
-                </FieldContent>
-                <Switch
-                  id="showContextMenu"
-                  className="shrink-0"
-                  checked={settings.showContextMenu}
-                  onCheckedChange={(checked) =>
-                    persistToggle(
-                      { showContextMenu: checked },
-                      { ...settings, showContextMenu: checked },
-                    )
-                  }
-                />
-              </Field>
+              {contextMenusApi ? (
+                <Field orientation="horizontal" className="justify-between gap-4">
+                  <FieldContent className="min-w-0">
+                    <FieldLabel htmlFor="showContextMenu">
+                      {t("Show the right-click menu")}
+                    </FieldLabel>
+                    <FieldDescription>
+                      {t(
+                        "Adds this extension’s entries to the menu on every page. Turn off on a shared computer.",
+                      )}
+                    </FieldDescription>
+                  </FieldContent>
+                  <Switch
+                    id="showContextMenu"
+                    className="shrink-0"
+                    checked={settings.showContextMenu}
+                    onCheckedChange={(checked) =>
+                      persistToggle(
+                        { showContextMenu: checked },
+                        { ...settings, showContextMenu: checked },
+                      )
+                    }
+                  />
+                </Field>
+              ) : null}
 
               <Field>
                 <FieldContent>
@@ -955,24 +981,28 @@ export function OptionsApp() {
                 </ToggleGroup>
               </Field>
 
-              <Field orientation="horizontal" className="justify-between gap-4">
-                <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="cleanDownloads">{t("Clean the downloads list")}</FieldLabel>
-                  <FieldDescription>
-                    {t(
-                      "Removes downloads from filtered sites from the browser’s download list. Files stay on disk. Asks for the “downloads” permission.",
-                    )}
-                  </FieldDescription>
-                </FieldContent>
-                <Switch
-                  id="cleanDownloads"
-                  className="shrink-0"
-                  checked={settings.cleanDownloads}
-                  onCheckedChange={(checked) =>
-                    toggleWithPermission("downloads", { cleanDownloads: checked }, checked)
-                  }
-                />
-              </Field>
+              {downloadsApi ? (
+                <Field orientation="horizontal" className="justify-between gap-4">
+                  <FieldContent className="min-w-0">
+                    <FieldLabel htmlFor="cleanDownloads">
+                      {t("Clean the downloads list")}
+                    </FieldLabel>
+                    <FieldDescription>
+                      {t(
+                        "Removes downloads from filtered sites from the browser’s download list. Files stay on disk. Asks for the “downloads” permission.",
+                      )}
+                    </FieldDescription>
+                  </FieldContent>
+                  <Switch
+                    id="cleanDownloads"
+                    className="shrink-0"
+                    checked={settings.cleanDownloads}
+                    onCheckedChange={(checked) =>
+                      toggleWithPermission("downloads", { cleanDownloads: checked }, checked)
+                    }
+                  />
+                </Field>
+              ) : null}
             </FieldGroup>
           </CardContent>
         </Card>
@@ -1300,117 +1330,127 @@ export function OptionsApp() {
           </Card>
         )}
 
-        <Card size="sm" className="gap-3 py-3">
-          <CardHeader>
-            <CardTitle>{t("Search cleanup")}</CardTitle>
-            <CardDescription>
-              {t("Remove searches for filtered sites from your history, too.")}
-            </CardDescription>
-            <CardAction>
-              <Switch
-                id="cleanSearches"
-                aria-label={t("Remove matching searches")}
-                checked={settings.cleanSearches}
-                onCheckedChange={(checked) =>
-                  persistToggle({ cleanSearches: checked }, { ...settings, cleanSearches: checked })
-                }
-              />
-            </CardAction>
-          </CardHeader>
-          <CardContent>
-            <Field>
-              <FieldLabel htmlFor="searchKeywords">
-                {t("Also remove searches containing")}
-              </FieldLabel>
-              <Textarea
-                id="searchKeywords"
-                value={searchKeywords}
-                onChange={(event) => {
-                  dirty.current.searchKeywords = true
-                  setSearchKeywords(event.target.value)
-                  setPreview(null)
-                }}
-                rows={3}
-                spellCheck={false}
-                placeholder={t("one word or phrase per line")}
-              />
-              <FieldDescription>
-                {t(
-                  "A search is removed when it names a filtered site or contains one of these words. Words match whole, with the usual endings; end one with * to match any ending (porn* finds pornstar). In Chinese, Japanese, Korean and Thai a word is found anywhere, even inside a longer word. Works on Google, Bing, DuckDuckGo, Yahoo, Yandex, Ecosia, Brave, Startpage, Baidu, Qwant, Kagi and Naver, and in YouTube and Reddit searches. Words are stored only on this device.",
-                )}
-              </FieldDescription>
-              <Button
-                variant="outline"
-                size="sm"
-                className="self-start"
-                disabled={previewing}
-                onClick={onPreviewSearches}
-              >
-                {previewing ? t("Looking…") : t("Preview what would be removed")}
-              </Button>
-              {preview ? (
-                <div className="flex flex-col gap-1.5 text-[11px] leading-snug" aria-live="polite">
-                  <span>
-                    {preview.count
-                      ? settings.cleanSearches
-                        ? tn(
-                            preview.count,
-                            "{count} search from the last {days} days matches. New searches like these are removed as you search; older ones stay until you remove them.",
-                            "{count} searches from the last {days} days match. New searches like these are removed as you search; older ones stay until you remove them.",
-                            { days: preview.days },
-                          )
-                        : tn(
-                            preview.count,
-                            "{count} search from the last {days} days matches. Turning this on removes new searches like these; older ones stay until you remove them.",
-                            "{count} searches from the last {days} days match. Turning this on removes new searches like these; older ones stay until you remove them.",
-                            { days: preview.days },
-                          )
-                      : t("Nothing from the last {days} days matches.", { days: preview.days })}
-                  </span>
-                  {preview.count ? (
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={cleaningSearches}
-                        onClick={onCleanSearchesNow}
-                      >
-                        {cleaningSearches ? t("Removing…") : t("Remove these now")}
-                      </Button>
-                      {preview.queries.length ? (
+        {historyApi ? (
+          <Card size="sm" className="gap-3 py-3">
+            <CardHeader>
+              <CardTitle>{t("Search cleanup")}</CardTitle>
+              <CardDescription>
+                {t("Remove searches for filtered sites from your history, too.")}
+              </CardDescription>
+              <CardAction>
+                <Switch
+                  id="cleanSearches"
+                  aria-label={t("Remove matching searches")}
+                  checked={settings.cleanSearches}
+                  onCheckedChange={(checked) =>
+                    persistToggle(
+                      { cleanSearches: checked },
+                      { ...settings, cleanSearches: checked },
+                    )
+                  }
+                />
+              </CardAction>
+            </CardHeader>
+            <CardContent>
+              <Field>
+                <FieldLabel htmlFor="searchKeywords">
+                  {t("Also remove searches containing")}
+                </FieldLabel>
+                <Textarea
+                  id="searchKeywords"
+                  value={searchKeywords}
+                  onChange={(event) => {
+                    dirty.current.searchKeywords = true
+                    setSearchKeywords(event.target.value)
+                    setPreview(null)
+                  }}
+                  rows={3}
+                  spellCheck={false}
+                  placeholder={t("one word or phrase per line")}
+                />
+                <FieldDescription>
+                  {t(
+                    "A search is removed when it names a filtered site or contains one of these words. Words match whole, with the usual endings; end one with * to match any ending (porn* finds pornstar). In Chinese, Japanese, Korean and Thai a word is found anywhere, even inside a longer word. Works on Google, Bing, DuckDuckGo, Yahoo, Yandex, Ecosia, Brave, Startpage, Baidu, Qwant, Kagi and Naver, and in YouTube and Reddit searches. Words are stored only on this device.",
+                  )}
+                </FieldDescription>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="self-start"
+                  disabled={previewing}
+                  onClick={onPreviewSearches}
+                >
+                  {previewing ? t("Looking…") : t("Preview what would be removed")}
+                </Button>
+                {preview ? (
+                  <div
+                    className="flex flex-col gap-1.5 text-[11px] leading-snug"
+                    aria-live="polite"
+                  >
+                    <span>
+                      {preview.count
+                        ? settings.cleanSearches
+                          ? tn(
+                              preview.count,
+                              "{count} search from the last {days} days matches. New searches like these are removed as you search; older ones stay until you remove them.",
+                              "{count} searches from the last {days} days match. New searches like these are removed as you search; older ones stay until you remove them.",
+                              { days: preview.days },
+                            )
+                          : tn(
+                              preview.count,
+                              "{count} search from the last {days} days matches. Turning this on removes new searches like these; older ones stay until you remove them.",
+                              "{count} searches from the last {days} days match. Turning this on removes new searches like these; older ones stay until you remove them.",
+                              { days: preview.days },
+                            )
+                        : t("Nothing from the last {days} days matches.", { days: preview.days })}
+                    </span>
+                    {preview.count ? (
+                      <div className="flex flex-wrap gap-2">
                         <Button
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
-                          aria-expanded={showExamples}
-                          onClick={() => setShowExamples((value) => !value)}
+                          disabled={cleaningSearches}
+                          onClick={onCleanSearchesNow}
                         >
-                          {showExamples ? t("Hide examples") : t("Show examples")}
+                          {cleaningSearches ? t("Removing…") : t("Remove these now")}
                         </Button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  {showExamples && preview.queries.length ? (
-                    <ul className="text-muted-foreground list-disc pl-4">
-                      {preview.queries.map((query) => (
-                        <li key={query} className="truncate">
-                          {query}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
-              ) : null}
-            </Field>
-          </CardContent>
-        </Card>
+                        {preview.queries.length ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-expanded={showExamples}
+                            onClick={() => setShowExamples((value) => !value)}
+                          >
+                            {showExamples ? t("Hide examples") : t("Show examples")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {showExamples && preview.queries.length ? (
+                      <ul className="text-muted-foreground list-disc pl-4">
+                        {preview.queries.map((query) => (
+                          <li key={query} className="truncate">
+                            {query}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                ) : null}
+              </Field>
+            </CardContent>
+          </Card>
+        ) : null}
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
             <CardTitle>{t("Panic button")}</CardTitle>
             <CardDescription>
-              {t(
-                "What Panic does besides closing filtered tabs and cleaning the last 24 hours of history.",
-              )}
+              {historyApi
+                ? t(
+                    "What Panic does besides closing filtered tabs and cleaning the last 24 hours of history.",
+                  )
+                : t("What Panic does besides closing filtered tabs.")}
             </CardDescription>
           </CardHeader>
           <CardContent>
