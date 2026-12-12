@@ -89,7 +89,7 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 - **Passcode lock:** settings and switches need a passcode to change; they lock again after 1–30 minutes (your choice). A recovery code, shown once, removes a forgotten passcode. Cleaning and Panic still work. It keeps casual hands out; it isn't strong security.
 - **No code in pages while blur and disguise are off:** the page script is only loaded when one of them is on.
 - **Clear site data when a filtered tab closes:** cache only, or everything, once no tab on that site is left open. Uses the optional *browsing data* permission, which is asked for only when you turn this on.
-- **Self-check and Forget now:** Settings shows whether the list, the page script, the on-device model and the move from 2.1 are working, and what is stored (names and counts only). *Forget now* drops the page addresses kept for open tabs.
+- **Self-check and Forget now:** Settings shows whether the list, the page script, the on-device model and the move from 2.1 are working, and what is stored (names and counts only). *Forget now* drops the page addresses kept for open tabs, and Self-check can remove the old settings copy from 2.1 in your browser account (otherwise removed two weeks after the move).
 - **Clean the downloads list:** removes downloads from filtered sites from the browser's download list. Files stay on disk. Uses the optional *downloads* permission.
 
 ### On mobile

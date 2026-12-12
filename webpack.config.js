@@ -22,6 +22,8 @@ module.exports = (env = {}) => {
     patterns.push({ from: 'dist/popup.js', to: 'popup.js' });
     patterns.push({ from: 'dist/options.js', to: 'options.js' });
     patterns.push({ from: 'dist/ui-chunks', to: 'ui-chunks' });
+    // The pages' stylesheet too, so the UI tests see the real layout.
+    patterns.push({ from: 'dist/assets/ui', to: 'assets/ui' });
   }
 
   return {

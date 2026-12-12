@@ -81,40 +81,53 @@ let scriptSync = Promise.resolve();
 const CONTENT_SCRIPT_ID = 'nsh-page';
 
 // Settings live in local storage only. Up to 2.1 they were in sync storage; the first read
-// copies them over and then removes the synced copy, which nothing reads any more.
+// copies them over. The synced copy is removed two weeks later, so another device still on
+// 2.1 keeps its settings meanwhile (or at once, from Settings → Self-check).
 // True while the old synced settings couldn't be read: nothing is written to local storage
 // then, so the copy is tried again instead of defaults replacing your 2.1 settings for good.
 let syncUnread = false;
-// Changes made while the old settings were unreadable. They're kept in memory and laid over
-// the old settings once those are copied, so nothing you change meanwhile is lost.
+// Changes made while the old settings were unreadable, laid over them once they're copied.
+// Kept in session storage too, so a service worker that sleeps meanwhile doesn't lose them.
 let unsavedPatch = {};
-// After this many failed reads (or on a new install, where there's nothing of 2.1's to lose)
-// the copy is given up and the settings are stored as they are.
+let unsavedLoaded = false;
+// The copy is given up only after failing on this many separate starts, spread over at least
+// a day (a passing sync hiccup never costs your 2.1 settings), or at once on a new install,
+// where there's nothing of 2.1's to lose.
 const SYNC_READ_LIMIT = 3;
+const SYNC_GIVE_UP_AFTER_MS = 24 * 60 * 60 * 1000;
+const SYNC_CLEAR_DELAY_MS = 14 * 24 * 60 * 60 * 1000;
 let syncGiveUp = false;
+// One failure is counted per service-worker start, however many saves retry the read.
+let syncFailureCounted = false;
 // Test builds only: make the next reads of sync storage fail.
 let e2eBreakSync = false;
 
-// Removes the old synced copy. A flag stored with the settings marks it as still to do, so a
-// service worker stopped halfway finishes the job on its next start.
+// Removes the old synced copy (two weeks after the copy, or when you ask in Self-check).
 async function clearOldSync() {
-    if (!chrome.storage.sync) return;
-    try {
-        await chrome.storage.sync.clear();
-        await chrome.storage.local.remove('syncClearPending');
-    } catch (error) {
-        console.warn('Clearing old synced settings failed', error);
-    }
+    if (!chrome.storage.sync) return { ok: true };
+    await chrome.storage.sync.clear();
+    await chrome.storage.local.remove('syncClearAfter');
+    return { ok: true };
+}
+
+async function loadUnsavedPatch() {
+    if (unsavedLoaded) return;
+    unsavedLoaded = true;
+    const stored = await sessionStore.get('unsavedSettings').catch(() => ({}));
+    unsavedPatch = { ...(stored.unsavedSettings || {}), ...unsavedPatch };
 }
 
 function loadStoredSettings() {
     if (!settingsLoad) {
         settingsLoad = (async () => {
-            const local = await chrome.storage.local.get([SETTINGS_KEY, 'syncClearPending', 'syncReadFailures']);
+            const local = await chrome.storage.local.get([SETTINGS_KEY, 'syncClearAfter', 'syncReadFailures', 'syncFirstFailureAt']);
             if (local[SETTINGS_KEY]) {
-                if (local.syncClearPending) clearOldSync();
+                if (local.syncClearAfter && Date.now() >= local.syncClearAfter) {
+                    clearOldSync().catch(error => console.warn('Clearing old synced settings failed', error));
+                }
                 return normalizeSettings(local[SETTINGS_KEY]);
             }
+            await loadUnsavedPatch();
             let synced = {};
             let gaveUp = false;
             if (chrome.storage.sync) {
@@ -122,31 +135,37 @@ function loadStoredSettings() {
                     if (typeof __E2E__ !== 'undefined' && __E2E__ && e2eBreakSync) throw new Error('Test failure');
                     synced = await chrome.storage.sync.get(null);
                 } catch (error) {
-                    const failures = (local.syncReadFailures || 0) + 1;
-                    if (failures < SYNC_READ_LIMIT && !syncGiveUp) {
+                    let failures = local.syncReadFailures || 0;
+                    const firstAt = local.syncFirstFailureAt || Date.now();
+                    if (!syncFailureCounted) {
+                        syncFailureCounted = true;
+                        failures += 1;
+                        await chrome.storage.local.set({ syncReadFailures: failures, syncFirstFailureAt: firstAt }).catch(() => {});
+                    }
+                    const giveUp = syncGiveUp || (failures >= SYNC_READ_LIMIT && Date.now() - firstAt >= SYNC_GIVE_UP_AFTER_MS);
+                    if (!giveUp) {
                         console.warn('Reading old synced settings failed', error);
-                        await chrome.storage.local.set({ syncReadFailures: failures }).catch(() => {});
                         syncUnread = true;
                         return normalizeSettings(unsavedPatch);
                     }
-                    console.warn('Reading old synced settings failed again; starting from the defaults', error);
+                    console.warn('Reading old synced settings keeps failing; starting from the defaults', error);
                     synced = {};
                     gaveUp = true;
                 }
             }
             syncUnread = false;
+            const copied = Object.keys(synced || {}).length > 0;
             const migrated = normalizeSettings({ ...synced, ...unsavedPatch });
-            unsavedPatch = {};
-            // Copied: the old synced copy (with your site lists) leaves your browser account.
-            // An unreadable copy is removed too: nothing will ever read it again.
-            const clear = Boolean(chrome.storage.sync) && (gaveUp || Object.keys(synced || {}).length > 0);
+            // An unreadable synced copy is left alone: it may still hold your 2.1 settings, and
+            // Self-check can remove it.
             await chrome.storage.local.set({
                 [SETTINGS_KEY]: migrated,
                 syncMigratedAt: Date.now(),
-                syncMigration: gaveUp ? 'unreadable' : (Object.keys(synced || {}).length ? 'copied' : 'nothing'),
-                ...(clear ? { syncClearPending: true } : {})
+                syncMigration: gaveUp ? 'unreadable' : (copied ? 'copied' : 'nothing'),
+                ...(copied ? { syncClearAfter: Date.now() + SYNC_CLEAR_DELAY_MS } : {})
             });
-            if (clear) await clearOldSync();
+            unsavedPatch = {};
+            await sessionStore.remove('unsavedSettings').catch(() => {});
             return migrated;
         })().finally(() => {
             settingsLoad = null;
@@ -177,6 +196,7 @@ function saveSettings(partial) {
             // Still unreadable: keep the change in memory, but don't store defaults over 2.1
             // settings. Nothing in storage changed, so react here instead of in onChanged.
             unsavedPatch = { ...unsavedPatch, ...patch };
+            await sessionStore.set({ unsavedSettings: unsavedPatch }).catch(() => {});
             applySettings(next);
             reactToSettings(current, next).catch(error => console.warn('Settings reload failed', error));
             return next;
@@ -973,19 +993,27 @@ async function forgetPageTrail() {
     await sessionStore.remove(['flaggedTabs', 'recentPages']).catch(() => {});
 }
 
-// "Forget now" in Settings: every page address the extension holds for open tabs. Pages of
-// filtered sites still waiting to be swept are removed from history first, so forgetting them
-// never leaves them behind.
+// "Forget now" in Settings: the page addresses the extension holds for open tabs. Pages of
+// filtered sites still waiting to be swept are removed from history first (when automatic
+// removal is on). A filtered tab that's still open keeps only the page it shows, so its site
+// data can still be cleared when it closes, as you chose.
 async function forgetNow() {
+    const settings = await getSettings();
+    const open = new Map((await chrome.tabs.query({})).map(tab => [String(tab.id), tabUrl(tab)]));
     const pending = await updateSweep(map => {
-        const urls = Object.values(map).flat();
-        for (const key of Object.keys(map)) delete map[key];
+        const urls = [];
+        for (const key of Object.keys(map)) {
+            urls.push(...(map[key] || []));
+            const current = open.get(String(key));
+            if (current && isWebUrl(current)) map[key] = [current];
+            else delete map[key];
+        }
         return urls;
     });
-    if (pending.length) await deleteAll(pending).catch(error => console.warn('Sweep before forgetting failed', error));
-    await sessionStore.remove(SWEEP_KEY).catch(() => {});
+    const sweep = settings.enabled && settings.autoDeleteHistory && pending.length > 0;
+    if (sweep) await deleteAll(pending).catch(error => console.warn('Sweep before forgetting failed', error));
     await forgetPageTrail();
-    return { ok: true, swept: pending.length };
+    return { ok: true, swept: sweep ? pending.length : 0 };
 }
 
 // ---- Self-check (Settings only): what the extension holds and whether its parts work ----
@@ -1026,7 +1054,7 @@ async function selfCheck({ model = false } = {}) {
             outcome: local.syncMigration || (local.syncMigratedAt ? 'copied' : ''),
             waiting: syncUnread,
             failures: Number(local.syncReadFailures) || 0,
-            clearPending: Boolean(local.syncClearPending),
+            clearAfter: Number(local.syncClearAfter) || 0,
             syncKeys
         },
         stored: {
@@ -1350,23 +1378,40 @@ async function panicTargets(settings) {
     return { tabs, filtered, flagged, targets: [...filtered, ...flagged] };
 }
 
-// Where panic sends you: the built-in quiet page, your own page, or a blank tab.
-function safePageOf(settings) {
-    if (settings.panicSafeBuiltin) return { url: chrome.runtime.getURL('safe.html') };
+// Where panic sends you: the built-in quiet page, your own page, or a blank tab. A private
+// window gets a blank tab instead of the built-in page, which can only open in a normal
+// window and would pull it to the front.
+function safePageOf(settings, incognito = false) {
+    if (settings.panicSafeBuiltin) return incognito ? {} : { url: chrome.runtime.getURL('safe.html') };
     return settings.panicSafeUrl ? { url: settings.panicSafeUrl } : {};
 }
 
 // What panic would do right now, as counts only (no addresses leave the service worker).
+// Counts only pages still in history. Hidden while settings are locked or the removal counts
+// are switched off, like the other counts in the popup.
 async function panicPreview() {
     await bootBlocklist();
     const settings = await getSettings();
+    const safePage = settings.panicSafeBuiltin ? 'builtin' : settings.panicSafeUrl ? 'custom' : 'blank';
+    if (!settings.showStats || (await getLockState()).locked) return { hidden: true, safePage };
     const { filtered, flagged, targets } = await panicTargets(settings);
-    const urls = new Set();
-    for (const tab of filtered) for (const url of [...await peekSweep(tab.id), tabUrl(tab)]) urls.add(url);
-    for (const tab of flagged) for (const url of [...((flaggedTabs.get(tab.id) || {}).urls || []), tabUrl(tab)]) if (isWebUrl(url)) urls.add(url);
+    const inHistory = new Set();
     const items = await collectHistoryItems(Date.now() - PANIC_LOOKBACK_MS).catch(() => []);
-    for (const item of items) if (shouldCleanHistoryItem(item, settings)) urls.add(item.url);
-    return { tabs: targets.length, pages: urls.size, safePage: settings.panicSafeBuiltin ? 'builtin' : settings.panicSafeUrl ? 'custom' : 'blank' };
+    const recent = new Set(items.map(item => item.url));
+    for (const item of items) if (shouldCleanHistoryItem(item, settings)) inHistory.add(item.url);
+    const candidates = new Set();
+    for (const tab of filtered) for (const url of [...await peekSweep(tab.id), tabUrl(tab)]) candidates.add(url);
+    for (const tab of flagged) for (const url of [...((flaggedTabs.get(tab.id) || {}).urls || []), tabUrl(tab)]) if (isWebUrl(url)) candidates.add(url);
+    for (const url of candidates) {
+        if (inHistory.has(url)) continue;
+        if (recent.has(url)) {
+            inHistory.add(url);
+            continue;
+        }
+        const visits = await chrome.history.getVisits({ url }).catch(() => []);
+        if (visits.length) inHistory.add(url);
+    }
+    return { tabs: targets.length, pages: inHistory.size, safePage };
 }
 
 async function panic() {
@@ -1386,11 +1431,11 @@ async function panic() {
 
     // Speed first: a tab stays in any window that would otherwise close (your safe page, or a
     // blank tab), then everything goes at once.
-    const safe = safePageOf(settings);
+    const privateWindows = new Set(tabs.filter(tab => tab.incognito).map(tab => tab.windowId));
     const opened = new Set();
     await Promise.all([...closingByWindow].map(async ([windowId, closing]) => {
         if (closing < byWindow.get(windowId)) return;
-        await chrome.tabs.create({ windowId, active: true, ...safe }).catch(() => {});
+        await chrome.tabs.create({ windowId, active: true, ...safePageOf(settings, privateWindows.has(windowId)) }).catch(() => {});
         opened.add(windowId);
     }));
     // A tab that closed in the meantime mustn't stop the rest.
@@ -1398,7 +1443,7 @@ async function panic() {
     // "Always switch to the safe page": the window in front shows it, even with tabs left.
     if (settings.panicShowSafe && chrome.windows) {
         const front = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
-        if (front && !opened.has(front.id)) await chrome.tabs.create({ windowId: front.id, active: true, ...safe }).catch(() => {});
+        if (front && !opened.has(front.id)) await chrome.tabs.create({ windowId: front.id, active: true, ...safePageOf(settings, front.incognito) }).catch(() => {});
     }
     if (settings.panicMute) {
         const audible = tabs.filter(tab => tab.audible && !targets.includes(tab));
@@ -1478,8 +1523,7 @@ function syncContentScripts() {
 
 // ---- Snooze: pause everything for a while, then turn back on by itself ----
 
-// minutes: how long, or 'restart' for until the browser next starts (at most a day, since
-// phones rarely restart the browser).
+// minutes: how long, or 'restart' for until the browser next starts (at most a day).
 async function snooze(minutes) {
     const untilRestart = minutes === 'restart';
     const length = untilRestart ? RESTART_SNOOZE_MS : (Number(minutes) > 0 ? Number(minutes) * 60000 : SNOOZE_MS);
@@ -1674,7 +1718,9 @@ function handleMessage(message, sender, sendResponse) {
         settingsCache = null;
         syncUnread = false;
         unsavedPatch = {};
+        unsavedLoaded = false;
         syncGiveUp = false;
+        syncFailureCounted = false;
         e2eBreakSync = Boolean(message.breakSync);
         sendResponse({ ok: true });
         return undefined;
@@ -1739,6 +1785,8 @@ function handleMessage(message, sender, sendResponse) {
             return respond(selfCheck({ model: message.model === true }).then(result => ({ ok: true, ...result })), sendResponse, { ok: false });
         case 'FORGET_NOW':
             return respond(forgetNow(), sendResponse, { ok: false });
+        case 'CLEAR_OLD_SYNC':
+            return respond(clearOldSync(), sendResponse, { ok: false });
         case 'EXPORT_SETTINGS':
             return respond(getSettings().then(settings => ({ ok: true, backup: exportSettings(settings, chrome.runtime.getManifest().version) })), sendResponse, { ok: false });
         case 'IMPORT_SETTINGS':

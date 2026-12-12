@@ -179,6 +179,8 @@ export type PanicPreview = {
   tabs?: number
   pages?: number
   safePage?: "blank" | "builtin" | "custom"
+  // Counts are hidden while settings are locked or removal counts are switched off.
+  hidden?: boolean
   error?: string
 }
 
@@ -369,7 +371,7 @@ export type SelfCheck = {
     outcome: "" | "copied" | "nothing" | "unreadable"
     waiting: boolean
     failures: number
-    clearPending: boolean
+    clearAfter: number
     syncKeys: number | null
   }
   stored?: { local: StoredEntry[]; session: StoredEntry[]; lists: string[] }
@@ -388,17 +390,30 @@ export function selfCheck(model = false) {
   return sendMessage<SelfCheck>({ action: "SELF_CHECK", model })
 }
 
+// Removes the settings 2.1 kept in your browser account (otherwise done two weeks after the copy).
+export function clearOldSync() {
+  return sendMessage<{ ok: boolean; error?: string }>({ action: "CLEAR_OLD_SYNC" })
+}
+
 // Drops every page address held for open tabs (sweeping filtered ones from history first).
 export function forgetNow() {
   return sendMessage<{ ok: boolean; swept?: number; error?: string }>({ action: "FORGET_NOW" })
 }
 
-export type Welcome = { reason: "install" | "update"; from: string }
+export type Welcome = {
+  reason: "install" | "update"
+  from: string
+  migration?: "" | "copied" | "nothing" | "unreadable"
+}
 
 export async function getWelcome(): Promise<Welcome | null> {
   try {
-    const stored = await chrome.storage.local.get("welcome")
-    return (stored.welcome as Welcome) || null
+    const stored = await chrome.storage.local.get(["welcome", "syncMigration"])
+    if (!stored.welcome) return null
+    return {
+      ...(stored.welcome as Welcome),
+      migration: (stored.syncMigration as Welcome["migration"]) || "",
+    }
   } catch {
     return null
   }

@@ -12,7 +12,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { forgetNow, selfCheck, type SelfCheck, type StoredEntry } from "@/lib/extension"
+import {
+  clearOldSync,
+  forgetNow,
+  selfCheck,
+  type SelfCheck,
+  type StoredEntry,
+} from "@/lib/extension"
 
 function formatDate(at: number) {
   return at
@@ -40,9 +46,9 @@ function migrationRows(check: SelfCheck): Row[] {
       },
     ]
   const outcome: Record<string, string> = {
-    copied: "Copied to this device and removed from your browser account",
+    copied: "Copied to this device",
     nothing: "Nothing to copy (new install or default settings)",
-    unreadable: "Couldn’t be read, so the defaults were used",
+    unreadable: "Couldn’t be read, so the defaults were used. The old copy is kept",
     "": "Stored on this device",
   }
   const rows: Row[] = [
@@ -52,13 +58,15 @@ function migrationRows(check: SelfCheck): Row[] {
       problem: m.outcome === "unreadable",
     },
   ]
-  if (m.clearPending || (m.syncKeys ?? 0) > 0)
+  if ((m.syncKeys ?? 0) > 0)
     rows.push({
       label: "Browser account copy",
-      value: m.clearPending
-        ? "Still to be removed; tried again at the next start."
-        : `${m.syncKeys} old ${m.syncKeys === 1 ? "entry" : "entries"} left.`,
-      problem: true,
+      value: `${m.syncKeys} old ${m.syncKeys === 1 ? "entry" : "entries"} left${
+        m.clearAfter && m.clearAfter > Date.now()
+          ? `, removed on ${new Date(m.clearAfter).toLocaleDateString()} so other devices on 2.1 keep their settings until then`
+          : ""
+      }.`,
+      problem: !m.clearAfter || m.clearAfter <= Date.now(),
     })
   return rows
 }
@@ -185,6 +193,17 @@ export function SelfCheckCard() {
     }
   }
 
+  async function onClearOldSync() {
+    try {
+      const response = await clearOldSync()
+      if (!response.ok) throw new Error(response.error)
+      toast.success("The old copy in your browser account is removed.")
+      await run()
+    } catch {
+      toast.error("Could not remove the old copy. Try again.")
+    }
+  }
+
   async function onForget() {
     setForgetting(true)
     try {
@@ -234,10 +253,15 @@ export function SelfCheckCard() {
           variant="outline"
           disabled={forgetting}
           onClick={onForget}
-          title="Forget the pages remembered for open tabs; pages of filtered sites are removed from history first"
+          title="Forget the pages remembered for open tabs. Pages of filtered sites are removed from history first if automatic removal is on; an open filtered tab keeps only its current page, for clean-up when it closes"
         >
           Forget now
         </Button>
+        {(check?.migration?.syncKeys ?? 0) > 0 ? (
+          <Button variant="outline" onClick={onClearOldSync}>
+            Remove old browser-account copy
+          </Button>
+        ) : null}
       </CardFooter>
     </Card>
   )
