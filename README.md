@@ -177,6 +177,7 @@ Load the `dist/` folder as an unpacked extension.
 | `npm run update-blocklist` | Refresh `assets/blocklist.txt` from the Steven Black list (a much smaller download is refused) |
 | `npm run release` | Refresh the bundled list, build, check `dist/` has no test-only code, and zip it as `fadeshade-<version>.zip`, with `fadeshade-firefox-<version>.zip` and a source ZIP for store review (`-- --keep-list` skips the refresh, `-- --check` only checks) |
 | `npm run download-model` | Refresh the bundled MobileNet weights in `assets/model/` |
+| `npm run screenshots` | Take the README screenshots and the 1280×800 store screenshots from `dist/` |
 | `npm run generate-icons` | Render `assets/icon.svg` into the extension icons and the 300×300 store logos in `docs/store/` |
 
 **Project layout:**

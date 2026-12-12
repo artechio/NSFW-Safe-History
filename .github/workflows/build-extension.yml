@@ -123,11 +123,9 @@ jobs:
           source_zip="${{ steps.package.outputs.source_zip }}"
           tag="v${version}"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "$zip_name" "$firefox_zip" "$source_zip" --clobber
-            gh release edit "$tag" \
-              --title "v${version}" \
-              --notes-file release-notes.md \
-              --latest
+            # A change that keeps the version (docs, screenshots) leaves the published
+            # packages alone: they may already be in the stores. Bump the version to release.
+            echo "Release $tag already exists; its files are kept."
           else
             gh release create "$tag" "$zip_name" "$firefox_zip" "$source_zip" \
               --title "v${version}" \
