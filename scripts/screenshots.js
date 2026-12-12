@@ -187,6 +187,34 @@ async function main() {
             fs.renameSync(`${file}.tmp`, file);
             console.log(path.relative(ROOT, file));
         }
+
+        // Edge promotional tiles: the name and one line, plus the popup on the large one.
+        const tiles = [
+            ['tile-small', 440, 280, `<div class="t"><img class="i" src="${icon}" style="width:84px;height:84px"><div class="n" style="font-size:40px">Fadeshade</div>
+              <div class="l" style="font-size:18px">History cleaner &amp; NSFW blur</div></div>`],
+            ['tile-large', 1400, 560, `<div class="row"><div><div class="b"><img class="i" src="${icon}" style="width:96px;height:96px"><div class="n" style="font-size:64px">Fadeshade</div></div>
+              <div class="l" style="font-size:30px;margin-top:22px">Adult sites leave your history.<br><span>NSFW images blur on your device.</span></div></div>
+              <img class="p" src="${dataUrl('popup.png')}"></div>`]
+        ];
+        for (const [name, width, height, body] of tiles) {
+            await store.setViewportSize({ width, height });
+            await store.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>
+              body { margin: 0; width: ${width}px; height: ${height}px; overflow: hidden; color: #fff; font-family: Inter, system-ui, sans-serif;
+                     background: radial-gradient(circle at 85% 15%, #2c3d10 0, #111 60%); }
+              .t { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+              .n { font-weight: 700; letter-spacing: -0.02em; }
+              .l { color: #c9cdd2; } .l span { color: #98FA33; }
+              .row { height: 100%; display: flex; align-items: center; justify-content: space-between; padding: 0 110px; box-sizing: border-box; }
+              .b { display: flex; align-items: center; gap: 22px; }
+              .p { width: 300px; align-self: flex-start; margin-top: 60px; border-radius: 18px; border: 1px solid #2a2d31; box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+            </style></head><body>${body}</body></html>`);
+            await store.waitForTimeout(300);
+            const file = path.join(STORE_DIR, `${name}.png`);
+            await store.screenshot({ path: file });
+            await sharp(file).resize(width, height).toFile(`${file}.tmp`);
+            fs.renameSync(`${file}.tmp`, file);
+            console.log(path.relative(ROOT, file));
+        }
     } finally {
         await context.close();
         fs.rmSync(profile, { recursive: true, force: true });
