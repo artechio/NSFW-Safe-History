@@ -105,7 +105,6 @@ export type LockState = {
   enabled: boolean
   locked: boolean
   until: number
-  recovery?: boolean
   recovered?: boolean
   recoveryCode?: string
   error?: string
@@ -160,14 +159,6 @@ export function lockNow() {
 // An empty passcode removes the lock.
 export function setPasscode(passcode: string) {
   return sendMessage<LockState>({ action: "SET_PASSCODE", passcode })
-}
-
-export function setSiteBlur(hostname: string, enabled: boolean) {
-  return sendMessage<SiteStatus>({
-    action: "SET_SITE_BLUR",
-    hostname,
-    enabled,
-  })
 }
 
 export function panic() {
@@ -343,10 +334,6 @@ export function getActivePage(): Promise<ActivePage> {
       }
     })
   })
-}
-
-export function getActiveHostname(): Promise<string> {
-  return getActivePage().then((page) => page.hostname)
 }
 
 export function cleanSearchesNow(keywords: string[]) {

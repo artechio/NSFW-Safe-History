@@ -2,6 +2,20 @@
 
 All notable changes to NSFW Safe History are documented here.
 
+## [2.5.5] — 2026-12-11
+
+The first version for the store since 2.1.1.
+
+### Fixed
+- **Updating from 2.1 can no longer lose your settings.** If the old synced settings can't be read on the first start, nothing is stored over them; they're copied the next time they can be read. Once copied, the synced copy (with your site lists) is removed from your browser account
+- Pages are remembered for Panic only when “close tabs where something was blurred” is on, as the privacy policy says. Before, the last pages of every tab were kept in session storage
+- The privacy policy now also mentions that testing a list link downloads it, and that the synced copy from 2.1 is removed
+- The package no longer includes unused icons and an old stylesheet
+- The extension now asks for Chromium 109 or later (needed for the on-device check), and starts on browsers without the permissions events
+
+### Removed
+- Code for moving data between 2.2–2.5 versions, which never reached the store: the 2.5.0 list format, old formats of the panic tab list, passcodes without a recovery code, and an unused message
+
 ## [2.5.4] — 2026-12-10
 
 ### Fixed

@@ -11,7 +11,8 @@ module.exports = (env = {}) => {
     { from: 'manifest.json', to: 'manifest.json' },
     { from: 'offscreen.html', to: 'offscreen.html' },
     { from: 'content.css', to: 'content.css' },
-    { from: 'assets', to: 'assets' },
+    // Icon sources and spare sets stay in the repo (npm run generate-icons) but aren't shipped.
+    { from: 'assets', to: 'assets', globOptions: { ignore: ['**/assets/style.css', '**/assets/icon.png', '**/assets/icon.svg', '**/assets/icon-red.png', '**/assets/icons/**'] } },
     { from: 'node_modules/nsfwjs/dist/browser/nsfwjs.min.js', to: 'assets/vendor/nsfwjs.min.js' }
   ];
   if (e2e) {

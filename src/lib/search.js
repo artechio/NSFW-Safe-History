@@ -91,8 +91,8 @@ function siteLabel(domain) {
     return label;
 }
 
-// The built-in names of well-known adult sites. (Up to 2.5.0 names were taken from the whole
-// domain list, which turned ordinary words into "sites".)
+// The built-in names of well-known adult sites. A hand-picked list: names taken from the whole
+// domain list turn ordinary words into "sites".
 function buildLabelSet() {
     return new Set(SITE_NAMES);
 }

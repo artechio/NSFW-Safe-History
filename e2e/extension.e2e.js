@@ -209,6 +209,8 @@ test('settings live in local storage, not the synced account', async () => {
 test('the release build has no test hook', () => {
     const offscreen = fs.readFileSync(path.join(RELEASE, 'offscreen.js'), 'utf8');
     assert.ok(!offscreen.includes('e2e-nsfw'));
+    const background = fs.readFileSync(path.join(RELEASE, 'background.js'), 'utf8');
+    assert.ok(!background.includes('E2E_FORGET_SETTINGS'));
 });
 
 // Runs before any other model check, so it also covers the cold start: two images arrive at
@@ -378,12 +380,12 @@ test('ordinary images on other sites are not blurred', async () => {
 
 test('"Don\'t blur on this site" turns blur off for that site only', async () => {
     const ext = await extensionPage();
-    await send(ext, { action: 'SET_SITE_BLUR', hostname: FILTERED, enabled: false });
+    await send(ext, { action: 'SET_SITE_BLUR_MODE', hostname: FILTERED, mode: 'never' });
     const tab = await context.newPage();
     await tab.goto(`https://${FILTERED}/gallery.html`);
     await tab.waitForTimeout(800);
     assert.equal(await filterValue(tab, '#big'), 'none');
-    await send(ext, { action: 'SET_SITE_BLUR', hostname: FILTERED, enabled: true });
+    await send(ext, { action: 'SET_SITE_BLUR_MODE', hostname: FILTERED, mode: 'auto' });
     await tab.waitForFunction(() => document.documentElement.classList.contains('nsfw-site'));
     await tab.close();
     await ext.close();
@@ -895,13 +897,13 @@ test('a block page instead of the list is ignored, even on the first download, a
     await ext.close();
 });
 
-test('upgrading with both downloads failing keeps the list already on the device', async () => {
+test('when both downloads fail before the first one, the built-in list is used', async () => {
     const down = route => route.fulfill({ status: 503, body: 'down' });
     await context.route(GITHUB, down);
     await context.route(MIRROR, down);
     const ext = await extensionPage();
     try {
-        // 2.5.0 kept only the combined list: no main copy and no count yet.
+        // As on a new install or an update from 2.1: no main copy and no count yet.
         await ext.evaluate(() => new Promise((resolve, reject) => {
             const request = indexedDB.open('nsfw-safe-history', 1);
             request.onsuccess = () => {
@@ -1020,30 +1022,6 @@ test('an exception for a www.-only list entry survives a restart, and other exce
     await ext.close();
 });
 
-test('upgrading from 2.5.0 with a large extra list: the real list is accepted, and the extra domains don\'t stick', async () => {
-    const ext = await extensionPage();
-    // 2.5.0's state: a combined list (main plus a big extra source), no main copy, no count.
-    await ext.evaluate(async () => {
-        const extra = Array.from({ length: 200000 }, (_, index) => `extra${index}.example.biz`);
-        const db = await new Promise((resolve, reject) => {
-            const request = indexedDB.open('nsfw-safe-history', 1);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-        });
-        const store = name => db.transaction('blocklist', 'readwrite').objectStore('blocklist');
-        const main = await new Promise(resolve => { const r = store().get('main'); r.onsuccess = () => resolve(r.result || []); });
-        await new Promise(resolve => { const tx = db.transaction('blocklist', 'readwrite'); const s = tx.objectStore('blocklist'); s.put([...main, ...extra], 'domains'); s.put(extra, 'source:https://old.example.com/big.txt'); s.delete('main'); tx.oncomplete = resolve; });
-        db.close();
-    });
-    await worker.evaluate(() => chrome.storage.local.remove('blocklistMainCount'));
-    const result = await send(ext, { action: 'UPDATE_BLOCKLIST' });
-    assert.ok(!result.status.main.error, result.status.main.error);
-    assert.ok(result.status.main.fresh);
-    const explained = await send(ext, { action: 'EXPLAIN_SITE', hostname: 'extra5.example.biz' });
-    assert.equal(explained.filtered, false, 'the removed source left no domains behind');
-    await ext.close();
-});
-
 // ---- 2.5.4 ----
 
 test('with the main list never downloaded, removing a source keeps adult domains it shared with the main list', async () => {
@@ -1084,5 +1062,57 @@ test('with the main list never downloaded, removing a source keeps adult domains
     }
     const fresh = await send(ext, { action: 'UPDATE_BLOCKLIST' });
     assert.ok(!fresh.status.main.error);
+    await ext.close();
+});
+
+// ---- 2.5.5 ----
+
+async function seedOldSyncedSettings(ext) {
+    await ext.evaluate(async () => {
+        // 2.1 kept each setting as its own key in sync storage. Set first: removing the stored
+        // settings makes the worker read them again straight away.
+        await chrome.storage.sync.set({ customDomains: ['legacy.example.org'], excludedSites: [], blurEnabled: true, blurIntensity: 33 });
+        await chrome.storage.local.remove(['settings', 'syncMigratedAt']);
+    });
+}
+
+test('an update from 2.1 copies the synced settings to this device and removes the synced copy', async () => {
+    const ext = await extensionPage();
+    const before = await send(ext, { action: 'GET_SETTINGS' });
+    await seedOldSyncedSettings(ext);
+    await ext.waitForTimeout(300);
+    await send(ext, { action: 'E2E_FORGET_SETTINGS' });
+    const settings = await send(ext, { action: 'GET_SETTINGS' });
+    assert.deepEqual(settings.customDomains, ['legacy.example.org']);
+    assert.equal(settings.blurIntensity, 33);
+    const stored = await ext.evaluate(async () => ({
+        local: await chrome.storage.local.get(['settings', 'syncMigratedAt']),
+        sync: await chrome.storage.sync.get(null)
+    }));
+    assert.deepEqual(stored.local.settings.customDomains, ['legacy.example.org']);
+    assert.ok(stored.local.syncMigratedAt);
+    assert.deepEqual(stored.sync, {}, 'the synced copy is gone');
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: before.customDomains, blurIntensity: before.blurIntensity } });
+    await ext.close();
+});
+
+test('if the old synced settings can\'t be read, defaults never replace them', async () => {
+    const ext = await extensionPage();
+    const before = await send(ext, { action: 'GET_SETTINGS' });
+    // Broken first: removing the stored settings below makes the worker read them again.
+    await send(ext, { action: 'E2E_FORGET_SETTINGS', breakSync: true });
+    await seedOldSyncedSettings(ext);
+    await ext.waitForTimeout(300);
+    await send(ext, { action: 'E2E_FORGET_SETTINGS', breakSync: true });
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { showStats: true } });
+    let local = await ext.evaluate(() => chrome.storage.local.get('settings'));
+    assert.equal(local.settings, undefined, 'nothing was stored over the unread settings');
+    // Readable again (the next start-up): the copy happens then.
+    await send(ext, { action: 'E2E_FORGET_SETTINGS', breakSync: false });
+    const settings = await send(ext, { action: 'GET_SETTINGS' });
+    assert.deepEqual(settings.customDomains, ['legacy.example.org']);
+    local = await ext.evaluate(() => chrome.storage.local.get('settings'));
+    assert.deepEqual(local.settings.customDomains, ['legacy.example.org']);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: before.customDomains, blurIntensity: before.blurIntensity } });
     await ext.close();
 });
