@@ -36,6 +36,9 @@ import {
   isMobileBrowser,
   onSettingsChanged,
   panic,
+  previewPanic,
+  getWelcome,
+  dismissWelcome,
   resume,
   snooze,
   setSiteBlurMode,
@@ -46,6 +49,8 @@ import {
   type CleanRange,
   type SiteStatus,
   type Stats,
+  type PanicPreview,
+  type Welcome,
 } from "@/lib/extension"
 
 // Plain-language lines for "Why?", one per rule that applies.
@@ -85,6 +90,28 @@ function formatCount(value: number) {
   return new Intl.NumberFormat().format(value)
 }
 
+function plural(count: number, one: string, many: string) {
+  return `${formatCount(count)} ${count === 1 ? one : many}`
+}
+
+// "Closes 2 tabs · removes 14 pages" — counts only, worked out when the popup opens.
+function previewLine(preview: PanicPreview | null) {
+  if (!preview?.ok) return "Closes filtered tabs and cleans the last 24 hours."
+  const tabs = Number(preview.tabs) || 0
+  const pages = Number(preview.pages) || 0
+  const parts = [
+    tabs ? `Closes ${plural(tabs, "tab", "tabs")}` : "No tabs to close",
+    pages ? `removes ${plural(pages, "page", "pages")} from the last 24 hours` : "history is clean",
+  ]
+  return `${parts.join(" · ")}.`
+}
+
+const SNOOZE_CHOICES: { value: number | "restart"; label: string }[] = [
+  { value: 15, label: "15 min" },
+  { value: 60, label: "1 hour" },
+  { value: "restart", label: "Until restart" },
+]
+
 export function PopupApp() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -103,6 +130,10 @@ export function PopupApp() {
   const [confirmAll, setConfirmAll] = useState(false)
   const [panicking, setPanicking] = useState(false)
   const [pausedUntil, setPausedUntil] = useState(0)
+  const [pauseOnRestart, setPauseOnRestart] = useState(false)
+  const [pauseChoices, setPauseChoices] = useState(false)
+  const [preview, setPreview] = useState<PanicPreview | null>(null)
+  const [welcome, setWelcome] = useState<Welcome | null>(null)
   const version = useMemo(() => chrome.runtime.getManifest().version, [])
   const mobile = useMemo(isMobileBrowser, [])
 
@@ -114,6 +145,7 @@ export function PopupApp() {
         setPageSupported(page.supported)
         setEnabled(Boolean(settings.enabled))
         setPausedUntil(Number(settings.pausedUntil) || 0)
+        setPauseOnRestart(Boolean(settings.pauseEndsOnRestart))
         setBlurEnabled(Boolean(settings.blurEnabled))
         setRange(settings.lastCleanRange || "week")
         setShowStats(settings.showStats !== false)
@@ -132,7 +164,20 @@ export function PopupApp() {
         if (!response.error) setStats(response)
       })
       .catch(() => {})
+    refreshPreview()
+    getWelcome().then(setWelcome)
   }, [])
+
+  function refreshPreview() {
+    previewPanic()
+      .then(setPreview)
+      .catch(() => setPreview(null))
+  }
+
+  function onDismissWelcome() {
+    setWelcome(null)
+    dismissWelcome()
+  }
 
   function applyStatus(status: SiteStatus | null) {
     setFilterSite(Boolean(status?.filterActive))
@@ -158,6 +203,7 @@ export function PopupApp() {
           if (status.error) return
           setEnabled(Boolean(status.enabled))
           setPausedUntil(Number(status.pausedUntil) || 0)
+          setPauseOnRestart(Boolean(status.pauseEndsOnRestart))
           setBlurEnabled(Boolean(status.blurEnabled))
           setShowStats(status.showStats !== false)
           if (host) applyStatus(status)
@@ -223,13 +269,15 @@ export function PopupApp() {
     }
   }
 
-  async function onSnooze() {
+  async function onSnooze(minutes?: number | "restart") {
+    setPauseChoices(false)
     try {
-      const next = pausedUntil ? await resume() : await snooze(15)
+      const next = pausedUntil || minutes === undefined ? await resume() : await snooze(minutes)
       if (next.locked) return lockedToast()
       if (next.error) throw new Error(next.error)
       setEnabled(Boolean(next.enabled))
       setPausedUntil(Number(next.pausedUntil) || 0)
+      setPauseOnRestart(Boolean(next.pauseEndsOnRestart))
     } catch {
       toast.error("Could not change the pause")
     }
@@ -264,6 +312,7 @@ export function PopupApp() {
       toast.error("Panic didn’t finish. Try again.")
     } finally {
       setPanicking(false)
+      refreshPreview()
     }
   }
 
@@ -385,14 +434,20 @@ export function PopupApp() {
         {!enabled && !loading && pausedUntil ? (
           <div className="bg-muted/50 flex items-center justify-between gap-2 rounded-lg px-3 py-2">
             <p className="text-[11px] leading-snug">
-              Paused until{" "}
-              {new Date(pausedUntil).toLocaleTimeString(undefined, {
-                hour: "numeric",
-                minute: "2-digit",
-              })}
-              . Turns back on by itself.
+              {pauseOnRestart ? (
+                "Paused until the browser restarts (at most a day)."
+              ) : (
+                <>
+                  Paused until{" "}
+                  {new Date(pausedUntil).toLocaleTimeString(undefined, {
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })}
+                  . Turns back on by itself.
+                </>
+              )}
             </p>
-            <Button size="sm" variant="outline" onClick={onSnooze}>
+            <Button size="sm" variant="outline" onClick={() => onSnooze()}>
               Resume now
             </Button>
           </div>
@@ -403,6 +458,67 @@ export function PopupApp() {
             Extension is off. Automatic history removal and media blurring are paused.
           </p>
         ) : null}
+
+        {welcome && !loading ? (
+          <div
+            className="bg-muted/50 flex flex-col gap-1.5 rounded-lg px-3 py-2"
+            role="status"
+            aria-label={welcome.reason === "install" ? "Getting started" : "What’s new"}
+          >
+            <p className="text-[12px] font-medium leading-snug">
+              {welcome.reason === "install"
+                ? "Visits to adult sites now leave your history as you browse."
+                : `Updated from ${welcome.from || "an earlier version"}.`}
+            </p>
+            <p className="text-muted-foreground text-[11px] leading-snug">
+              {welcome.reason === "install"
+                ? "Panic closes those tabs in one tap. Blur, a passcode lock and more are in Settings."
+                : "Your settings now live on this device only, no longer in your browser account. New: a quiet safe page for Panic, more pause choices and a self-check in Settings."}
+            </p>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  onDismissWelcome()
+                  chrome.runtime.openOptionsPage()
+                }}
+              >
+                Open Settings
+              </Button>
+              <Button size="sm" variant="ghost" onClick={onDismissWelcome}>
+                Got it
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="flex flex-col gap-1">
+          <Button
+            variant="destructive"
+            className="w-full"
+            disabled={panicking || loading}
+            onClick={onPanic}
+            title="Close every filtered tab and clean the last 24 hours of history"
+          >
+            {panicking ? (
+              <HugeiconsIcon
+                icon={Loading03Icon}
+                data-icon="inline-start"
+                className="animate-spin"
+              />
+            ) : (
+              <HugeiconsIcon icon={Alert02Icon} data-icon="inline-start" />
+            )}
+            Panic
+          </Button>
+          <p
+            className="text-muted-foreground text-center text-[11px] leading-snug"
+            aria-live="polite"
+          >
+            {previewLine(preview)}
+          </p>
+        </div>
 
         <Card size="sm" className="gap-0 py-2.5">
           <CardHeader className="gap-0.5">
@@ -601,21 +717,6 @@ export function PopupApp() {
           </div>
         ) : null}
 
-        <Button
-          variant="outline"
-          className="w-full"
-          disabled={panicking || loading}
-          onClick={onPanic}
-          title="Close every filtered tab and clean the last 24 hours of history"
-        >
-          {panicking ? (
-            <HugeiconsIcon icon={Loading03Icon} data-icon="inline-start" className="animate-spin" />
-          ) : (
-            <HugeiconsIcon icon={Alert02Icon} data-icon="inline-start" />
-          )}
-          Panic: close filtered tabs
-        </Button>
-
         <Separator />
 
         <div className="flex flex-col gap-1">
@@ -632,12 +733,27 @@ export function PopupApp() {
               variant="ghost"
               className="w-full justify-start"
               disabled={loading}
-              onClick={onSnooze}
-              title="Turn everything off for 15 minutes; it turns back on by itself"
+              onClick={() => setPauseChoices(!pauseChoices)}
+              aria-expanded={pauseChoices}
+              title="Turn everything off for a while; it turns back on by itself"
             >
               <HugeiconsIcon icon={PauseIcon} data-icon="inline-start" />
-              Pause for 15 minutes
+              Pause…
             </Button>
+          ) : null}
+          {enabled && pauseChoices ? (
+            <div className="grid grid-cols-3 gap-2 px-1" aria-label="Pause for">
+              {SNOOZE_CHOICES.map((choice) => (
+                <Button
+                  key={String(choice.value)}
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onSnooze(choice.value)}
+                >
+                  {choice.label}
+                </Button>
+              ))}
+            </div>
           ) : null}
           <FooterLinks className="px-1" />
         </div>

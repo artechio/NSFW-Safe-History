@@ -6,6 +6,8 @@ const SETTINGS_KEY = 'settings';
 const SITE_DATA_MODES = ['off', 'cache', 'all'];
 const DISGUISE_ICONS = ['blank', 'document', 'search'];
 const SNOOZE_MS = 15 * 60 * 1000;
+// "Until I restart the browser" still ends after a day: phones rarely restart the browser.
+const RESTART_SNOOZE_MS = 24 * 60 * 60 * 1000;
 
 const DEFAULT_SETTINGS = {
     enabled: true,
@@ -26,8 +28,10 @@ const DEFAULT_SETTINGS = {
     disguiseTitle: '',
     disguiseIcon: 'blank',
     pausedUntil: 0,
+    pauseEndsOnRestart: false,
     alwaysBlurSites: [],
     panicSafeUrl: '',
+    panicSafeBuiltin: false,
     panicCloseFlagged: false,
     panicMute: false,
     panicShowSafe: false,
@@ -116,8 +120,10 @@ function normalizeSettings(raw) {
         disguiseTitle: String(source.disguiseTitle || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60),
         disguiseIcon: DISGUISE_ICONS.includes(source.disguiseIcon) ? source.disguiseIcon : DEFAULT_SETTINGS.disguiseIcon,
         pausedUntil: Math.max(0, Number(source.pausedUntil) || 0),
+        pauseEndsOnRestart: source.pauseEndsOnRestart === true,
         alwaysBlurSites: uniqueDomains(source.alwaysBlurSites),
         panicSafeUrl: normalizeWebUrl(source.panicSafeUrl),
+        panicSafeBuiltin: source.panicSafeBuiltin === true,
         panicCloseFlagged: source.panicCloseFlagged === true,
         panicMute: source.panicMute === true,
         panicShowSafe: source.panicShowSafe === true,
@@ -161,6 +167,7 @@ module.exports = {
     SITE_DATA_MODES,
     DISGUISE_ICONS,
     SNOOZE_MS,
+    RESTART_SNOOZE_MS,
     DEFAULT_SETTINGS,
     CLEAN_RANGES,
     ALL_TIME_LOOKBACK_MS,

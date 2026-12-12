@@ -19,8 +19,10 @@ export type ExtensionSettings = {
   disguiseTitle: string
   disguiseIcon: "blank" | "document" | "search"
   pausedUntil: number
+  pauseEndsOnRestart: boolean
   alwaysBlurSites: string[]
   panicSafeUrl: string
+  panicSafeBuiltin: boolean
   panicCloseFlagged: boolean
   panicMute: boolean
   panicShowSafe: boolean
@@ -172,6 +174,19 @@ export function panic() {
   })
 }
 
+export type PanicPreview = {
+  ok: boolean
+  tabs?: number
+  pages?: number
+  safePage?: "blank" | "builtin" | "custom"
+  error?: string
+}
+
+// What panic would do right now, as counts only.
+export function previewPanic() {
+  return sendMessage<PanicPreview>({ action: "PANIC_PREVIEW" })
+}
+
 export function getReportUrl(hostname: string) {
   return sendMessage<{ url?: string; error?: string }>({
     action: "REPORT_URL",
@@ -189,7 +204,8 @@ export type Capabilities = {
   error?: string
 }
 
-export function snooze(minutes = 15) {
+// minutes, or "restart" for until the browser restarts (at most a day).
+export function snooze(minutes: number | "restart" = 15) {
   return sendMessage<ExtensionSettings & { error?: string; locked?: boolean }>({
     action: "SNOOZE",
     minutes,
@@ -341,4 +357,57 @@ export function cleanSearchesNow(keywords: string[]) {
     action: "CLEAN_SEARCHES_NOW",
     keywords,
   })
+}
+
+export type StoredEntry = { key: string; size: number | null }
+
+export type SelfCheck = {
+  ok: boolean
+  version?: string
+  migration?: {
+    at: number
+    outcome: "" | "copied" | "nothing" | "unreadable"
+    waiting: boolean
+    failures: number
+    clearPending: boolean
+    syncKeys: number | null
+  }
+  stored?: { local: StoredEntry[]; session: StoredEntry[]; lists: string[] }
+  list?: {
+    count: number
+    status: (BlocklistStatus & { main: SourceStatus & { fresh?: boolean } }) | null
+    lastUpdate: number
+  }
+  pageScript?: { needed: boolean; registered: boolean | null }
+  capabilities?: Capabilities
+  model?: { ok: boolean; ms?: number; error?: string }
+  error?: string
+}
+
+export function selfCheck(model = false) {
+  return sendMessage<SelfCheck>({ action: "SELF_CHECK", model })
+}
+
+// Drops every page address held for open tabs (sweeping filtered ones from history first).
+export function forgetNow() {
+  return sendMessage<{ ok: boolean; swept?: number; error?: string }>({ action: "FORGET_NOW" })
+}
+
+export type Welcome = { reason: "install" | "update"; from: string }
+
+export async function getWelcome(): Promise<Welcome | null> {
+  try {
+    const stored = await chrome.storage.local.get("welcome")
+    return (stored.welcome as Welcome) || null
+  } catch {
+    return null
+  }
+}
+
+export async function dismissWelcome() {
+  try {
+    await chrome.storage.local.remove("welcome")
+  } catch {
+    // ignore
+  }
 }

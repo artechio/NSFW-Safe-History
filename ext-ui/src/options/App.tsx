@@ -11,6 +11,7 @@ import {
 import { toast } from "sonner"
 
 import { FooterLinks } from "@/components/footer-links"
+import { SelfCheckCard } from "@/options/SelfCheck"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -1268,10 +1269,31 @@ export function OptionsApp() {
           </CardHeader>
           <CardContent>
             <FieldGroup>
+              <Field orientation="horizontal" className="justify-between gap-4">
+                <FieldContent className="min-w-0">
+                  <FieldLabel htmlFor="panicSafeBuiltin">Use the built-in quiet page</FieldLabel>
+                  <FieldDescription>
+                    A plain page titled “New Tab” that shows the time. It needs no internet and
+                    leaves nothing in your history.
+                  </FieldDescription>
+                </FieldContent>
+                <Switch
+                  id="panicSafeBuiltin"
+                  className="shrink-0"
+                  checked={settings.panicSafeBuiltin}
+                  onCheckedChange={(checked) =>
+                    persistToggle(
+                      { panicSafeBuiltin: checked },
+                      { ...settings, panicSafeBuiltin: checked },
+                    )
+                  }
+                />
+              </Field>
               <Field>
-                <FieldLabel htmlFor="panicSafeUrl">Open this page instead</FieldLabel>
+                <FieldLabel htmlFor="panicSafeUrl">Or open this page instead</FieldLabel>
                 <Input
                   id="panicSafeUrl"
+                  disabled={settings.panicSafeBuiltin}
                   type="url"
                   inputMode="url"
                   spellCheck={false}
@@ -1287,7 +1309,9 @@ export function OptionsApp() {
                 <FieldContent className="min-w-0">
                   <FieldLabel htmlFor="panicCloseFlagged">Close tabs with blurred media</FieldLabel>
                   <FieldDescription>
-                    Also close tabs where something was blurred, even on sites you don’t filter.
+                    Also close tabs where something was blurred, even on sites you don’t filter. The
+                    pages those tabs showed are remembered until then; turning this off forgets
+                    them.
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -1320,7 +1344,8 @@ export function OptionsApp() {
                 <FieldContent className="min-w-0">
                   <FieldLabel htmlFor="panicShowSafe">Always switch to the safe page</FieldLabel>
                   <FieldDescription>
-                    Open the page above (or a new tab) in front, even when other tabs stay open.
+                    Open the safe page above (or a new tab) in front, even when other tabs stay
+                    open.
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -1461,6 +1486,8 @@ export function OptionsApp() {
             />
           </CardFooter>
         </Card>
+
+        <SelfCheckCard />
 
         <div className="flex justify-end">
           <Button disabled={saving} onClick={onSave}>

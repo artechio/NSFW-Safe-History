@@ -21,6 +21,7 @@ const BACKUP_KEYS = [
     'disguiseIcon',
     'alwaysBlurSites',
     'panicSafeUrl',
+    'panicSafeBuiltin',
     'panicCloseFlagged',
     'panicMute',
     'panicShowSafe',

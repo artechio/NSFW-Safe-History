@@ -30,7 +30,7 @@
 - **Cleans up past visits** from today, this week, this month, or all time.
 - **Blurs NSFW images and videos.** A small MobileNet model runs inside the browser to classify them. Pixels never leave your machine.
 - **You decide which sites count.** Add sites to filter, or make exceptions to the list, in one click from the popup.
-- **Panic button.** One click or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> closes every filtered tab and cleans the last 24 hours of history.
+- **Panic button.** One tap at the top of the popup, or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>, closes every filtered tab and cleans the last 24 hours of history. The popup says beforehand how many tabs and pages it would remove.
 
 Works in Microsoft Edge (desktop and Android), Chrome, Brave, Opera, Vivaldi and other Chromium browsers (Manifest V3).
 
@@ -78,17 +78,18 @@ Blur is **off by default**. Turn it on from the popup or with <kbd>Alt</kbd>+<kb
 - **Removal stats:** the popup shows how many visits were removed today and in total. The numbers are kept only on this device.
 - **Toolbar badge:** a small dot shows that the current tab is filtered, without naming why. `OFF` shows while the extension is paused. You can hide the dot and the counts.
 - **Clean-up on close:** when a filtered tab closes or moves on, its visits are removed again. You can also clear that site's cache, or everything including sign-in.
-- **Panic:** closes all filtered tabs and removes matching visits from the last 24 hours. A window that would close gets a blank tab, or a page you choose. It can also close tabs where something was blurred, mute tabs playing sound, and always switch to your safe page. It works even while the extension is paused.
+- **Panic:** closes all filtered tabs and removes matching visits from the last 24 hours. A window that would close gets a blank tab, a built-in quiet page (titled “New Tab”, showing the time), or a page you choose. It can also close tabs where something was blurred, mute tabs playing sound, and always switch to your safe page. It works even while the extension is paused.
 - **Search cleanup** (optional): searches naming a filtered site, or containing words you choose, are removed from history on the major search engines and in YouTube and Reddit searches. A preview shows what would go before you turn it on, and can remove older matching searches at once. Keywords work in any language, including Persian and Arabic spellings; end one with * to match any ending.
 - **Right-click menu:** filter this site, turn blur off for this site, or panic. You can hide it in Settings.
 
 ### Privacy options
 
 - **Disguise filtered tabs:** filtered sites show as a blank new tab ("New tab" in Edge) with a blank icon in the tab strip, or a title and plain icon you choose.
-- **Pause for 15 minutes:** from the popup; turns back on by itself.
+- **Pause:** from the popup, for 15 minutes, an hour, or until the browser restarts (at most a day); turns back on by itself.
 - **Passcode lock:** settings and switches need a passcode to change; they lock again after 1–30 minutes (your choice). A recovery code, shown once, removes a forgotten passcode. Cleaning and Panic still work. It keeps casual hands out; it isn't strong security.
 - **No code in pages while blur and disguise are off:** the page script is only loaded when one of them is on.
 - **Clear site data when a filtered tab closes:** cache only, or everything, once no tab on that site is left open. Uses the optional *browsing data* permission, which is asked for only when you turn this on.
+- **Self-check and Forget now:** Settings shows whether the list, the page script, the on-device model and the move from 2.1 are working, and what is stored (names and counts only). *Forget now* drops the page addresses kept for open tabs.
 - **Clean the downloads list:** removes downloads from filtered sites from the browser's download list. Files stay on disk. Uses the optional *downloads* permission.
 
 ### On mobile
@@ -168,7 +169,8 @@ Load the `dist/` folder as an unpacked extension.
 | --- | --- |
 | `npm run test:e2e` | Make a test build (`dist-e2e/`) and load it in headless Chromium and check blur, reveal, captcha, disguise, history and panic on test pages (needs Playwright's Chromium: `npx playwright install chromium`) |
 | `npm run dev` / `npm run dev:ui` | Watch builds for the core scripts and the popup/options UI |
-| `npm run update-blocklist` | Refresh `assets/blocklist.txt` from the Steven Black list |
+| `npm run update-blocklist` | Refresh `assets/blocklist.txt` from the Steven Black list (a much smaller download is refused) |
+| `npm run release` | Refresh the bundled list, build, check `dist/` has no test-only code, and zip it as `nsfw-safe-history-<version>.zip` (`-- --keep-list` skips the refresh, `-- --check` only checks) |
 | `npm run download-model` | Refresh the bundled MobileNet weights in `assets/model/` |
 | `npm run generate-icons` | Rebuild the toolbar and light/dark icon sets from `assets/icon.svg` |
 

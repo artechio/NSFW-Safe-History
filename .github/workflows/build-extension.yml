@@ -30,6 +30,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Check the release build
+        run: npm run release -- --check
+
       - name: Install Chromium for end-to-end tests
         run: npx playwright install --with-deps chromium
 

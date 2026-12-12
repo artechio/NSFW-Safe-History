@@ -2,6 +2,29 @@
 
 All notable changes to NSFW Safe History are documented here.
 
+## [2.6.0] — 2026-12-12
+
+The version for the store after 2.1.1 (2.5.5 was never uploaded).
+
+### Added
+- **Panic comes first in the popup**, as one tap, with a preview below it: how many tabs it would close and how many pages it would remove (counts only, worked out when the popup opens)
+- **A built-in quiet page for Panic:** a plain page titled “New Tab” that shows the time. It needs no internet and leaves nothing in your history (Settings → Panic button)
+- **More ways to pause:** 15 minutes, 1 hour, or until the browser restarts (at most a day)
+- **Self-check** in Settings: whether the adult-site list is fresh and where it came from, whether the page script runs when it should, whether the on-device model loads, which optional permissions are granted, and how the move from 2.1 went. It lists what is stored on the device by name and count only
+- **Forget now** in Settings drops the page addresses kept for open tabs; pages of filtered sites are removed from history first
+- A one-time card in the popup after installing, and after updating from an earlier version (“your settings now live on this device”)
+- `npm run release` refreshes the bundled list, builds, checks the package for test-only code and zips it. CI runs the check on every build
+
+### Fixed
+- **Updating from 2.1 while the old synced settings can't be read:** changes you make meanwhile are no longer lost, and they apply straight away (page script, menus and badge included). After three failed reads, or on a new install, the extension stops waiting and stores the settings
+- If the extension stopped right after copying the 2.1 settings, the synced copy stayed in your browser account; removing it is now finished at the next start
+- When the first downloads after updating from 2.1 fail, 2.1's adult-site list is kept instead of the older copy that came with the extension
+- Turning off Panic's “close tabs with blurred media” now forgets the pages remembered for it at once, and no more are added while it's off. The privacy policy now gives both limits (20 pages per tab, 50 for a flagged tab)
+- The bundled adult-site list is refreshed (76,838 domains)
+
+### Note
+- Settings are removed from your browser account once copied, so another device still on 2.1 stops getting them. Update that device too, or export a backup first
+
 ## [2.5.5] — 2026-12-11
 
 The first version for the store since 2.1.1.

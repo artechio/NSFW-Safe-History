@@ -10,6 +10,7 @@ module.exports = (env = {}) => {
   const patterns = [
     { from: 'manifest.json', to: 'manifest.json' },
     { from: 'offscreen.html', to: 'offscreen.html' },
+    { from: 'safe.html', to: 'safe.html' },
     { from: 'content.css', to: 'content.css' },
     // Icon sources and spare sets stay in the repo (npm run generate-icons) but aren't shipped.
     { from: 'assets', to: 'assets', globOptions: { ignore: ['**/assets/style.css', '**/assets/icon.png', '**/assets/icon.svg', '**/assets/icon-red.png', '**/assets/icons/**'] } },
@@ -17,7 +18,7 @@ module.exports = (env = {}) => {
   ];
   if (e2e) {
     // Reuse the popup and settings pages from the normal build.
-    patterns.push({ from: 'dist/*.html', to: '[name][ext]', globOptions: { ignore: ['**/offscreen.html'] } });
+    patterns.push({ from: 'dist/*.html', to: '[name][ext]', globOptions: { ignore: ['**/offscreen.html', '**/safe.html'] } });
     patterns.push({ from: 'dist/popup.js', to: 'popup.js' });
     patterns.push({ from: 'dist/options.js', to: 'options.js' });
     patterns.push({ from: 'dist/ui-chunks', to: 'ui-chunks' });
@@ -29,7 +30,8 @@ module.exports = (env = {}) => {
     entry: {
       background: './src/background.js',
       contentScript: './src/contentScript.js',
-      offscreen: './src/offscreen.js'
+      offscreen: './src/offscreen.js',
+      safe: './src/safe.js'
     },
     output: {
       path: path.resolve(__dirname, outDir),
