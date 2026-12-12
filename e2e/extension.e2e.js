@@ -211,6 +211,8 @@ test('the release build has no test hook', () => {
     assert.ok(!offscreen.includes('e2e-nsfw'));
     const background = fs.readFileSync(path.join(RELEASE, 'background.js'), 'utf8');
     assert.ok(!background.includes('E2E_FORGET_SETTINGS'));
+    assert.ok(!background.includes('E2E_BREAK_SYNC'));
+    assert.ok(fs.existsSync(path.join(RELEASE, 'safe.html')), 'the built-in safe page ships');
 });
 
 // Runs before any other model check, so it also covers the cold start: two images arrive at
@@ -1072,7 +1074,7 @@ async function seedOldSyncedSettings(ext) {
         // 2.1 kept each setting as its own key in sync storage. Set first: removing the stored
         // settings makes the worker read them again straight away.
         await chrome.storage.sync.set({ customDomains: ['legacy.example.org'], excludedSites: [], blurEnabled: true, blurIntensity: 33 });
-        await chrome.storage.local.remove(['settings', 'syncMigratedAt']);
+        await chrome.storage.local.remove(['settings', 'syncMigratedAt', 'syncMigration', 'syncReadFailures', 'syncClearPending']);
     });
 }
 
@@ -1114,5 +1116,248 @@ test('if the old synced settings can\'t be read, defaults never replace them', a
     local = await ext.evaluate(() => chrome.storage.local.get('settings'));
     assert.deepEqual(local.settings.customDomains, ['legacy.example.org']);
     await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: before.customDomains, blurIntensity: before.blurIntensity } });
+    await ext.close();
+});
+
+// ---- 2.6.0 ----
+
+async function until(check, { timeout = 10000, message = 'condition' } = {}) {
+    const end = Date.now() + timeout;
+    for (;;) {
+        if (await check()) return;
+        if (Date.now() > end) throw new Error(`Timed out waiting for ${message}`);
+        await new Promise(resolve => setTimeout(resolve, 100));
+    }
+}
+
+test('changes made while the old synced settings are unreadable are kept when the copy works', async () => {
+    const ext = await extensionPage();
+    const before = await send(ext, { action: 'GET_SETTINGS' });
+    await send(ext, { action: 'E2E_FORGET_SETTINGS', breakSync: true });
+    await seedOldSyncedSettings(ext);
+    await ext.waitForTimeout(300);
+    await send(ext, { action: 'E2E_FORGET_SETTINGS', breakSync: true });
+    await ext.evaluate(() => chrome.storage.local.remove('syncReadFailures'));
+    const changed = await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurIntensity: 21 } });
+    assert.equal(changed.blurIntensity, 21);
+    assert.equal((await send(ext, { action: 'GET_SETTINGS' })).blurIntensity, 21, 'the change holds in memory');
+    assert.equal((await ext.evaluate(() => chrome.storage.local.get('settings'))).settings, undefined);
+    // Readable again without a restart: the next save copies 2.1's settings with the change on top.
+    await send(ext, { action: 'E2E_BREAK_SYNC', breakSync: false });
+    const merged = await send(ext, { action: 'UPDATE_SETTINGS', settings: { showStats: true } });
+    assert.deepEqual(merged.customDomains, ['legacy.example.org']);
+    assert.equal(merged.blurIntensity, 21);
+    const local = await ext.evaluate(() => chrome.storage.local.get(['settings', 'syncMigration']));
+    assert.equal(local.settings.blurIntensity, 21);
+    assert.equal(local.syncMigration, 'copied');
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: before.customDomains, blurIntensity: before.blurIntensity } });
+    await ext.close();
+});
+
+test('after three failed reads the old synced settings are given up and the settings are stored', async () => {
+    const ext = await extensionPage();
+    const before = await send(ext, { action: 'GET_SETTINGS' });
+    await send(ext, { action: 'E2E_FORGET_SETTINGS', breakSync: true });
+    await seedOldSyncedSettings(ext);
+    await ext.waitForTimeout(300);
+    await send(ext, { action: 'E2E_FORGET_SETTINGS', breakSync: true });
+    await ext.evaluate(() => chrome.storage.local.remove('syncReadFailures'));
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurIntensity: 22 } });
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { showStats: true } });
+    assert.equal((await ext.evaluate(() => chrome.storage.local.get('settings'))).settings, undefined);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { showBadge: true } });
+    const local = await ext.evaluate(() => chrome.storage.local.get(['settings', 'syncMigration', 'syncClearPending']));
+    assert.equal(local.settings.blurIntensity, 22, 'changes made meanwhile are stored');
+    assert.equal(local.syncMigration, 'unreadable');
+    await until(async () => Object.keys(await ext.evaluate(() => chrome.storage.sync.get(null))).length === 0, { message: 'the synced copy to go' });
+    await send(ext, { action: 'E2E_FORGET_SETTINGS' });
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: before.customDomains, blurIntensity: before.blurIntensity } });
+    await ext.close();
+});
+
+test('a synced copy left behind by a stopped worker is removed at the next start', async () => {
+    const ext = await extensionPage();
+    await ext.evaluate(async () => {
+        await chrome.storage.sync.set({ customDomains: ['leftover.example.org'] });
+        await chrome.storage.local.set({ syncClearPending: true });
+    });
+    await send(ext, { action: 'E2E_FORGET_SETTINGS' });
+    await send(ext, { action: 'GET_SETTINGS' });
+    await until(async () => {
+        const state = await ext.evaluate(async () => ({
+            sync: Object.keys(await chrome.storage.sync.get(null)).length,
+            pending: (await chrome.storage.local.get('syncClearPending')).syncClearPending
+        }));
+        return state.sync === 0 && !state.pending;
+    }, { message: 'the leftover synced copy to go' });
+    await ext.close();
+});
+
+test('the adult-site list from 2.1 is kept when the first downloads after the update fail', async () => {
+    const down = route => route.fulfill({ status: 503, body: 'down' });
+    await context.route(GITHUB, down);
+    await context.route(MIRROR, down);
+    const ext = await extensionPage();
+    try {
+        await send(ext, { action: 'UPDATE_SETTINGS', settings: { extraBlocklists: [] } });
+        await ext.waitForTimeout(300);
+        const count = await ext.evaluate(async () => {
+            const bundled = (await (await fetch(chrome.runtime.getURL('assets/blocklist.txt'))).text())
+                .split('\n').map(row => row.trim()).filter(row => row && !row.startsWith('#'));
+            const db = await new Promise((resolve, reject) => {
+                const request = indexedDB.open('nsfw-safe-history', 1);
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+            const list = [...bundled, 'oldlist.example.biz'];
+            await new Promise(resolve => {
+                const tx = db.transaction('blocklist', 'readwrite');
+                const store = tx.objectStore('blocklist');
+                store.clear();
+                // What 2.1 left: one combined list and nothing else.
+                store.put(list, 'domains');
+                tx.oncomplete = resolve;
+            });
+            db.close();
+            return list.length;
+        });
+        await worker.evaluate(() => chrome.storage.local.remove('blocklistMainCount'));
+        const result = await send(ext, { action: 'UPDATE_BLOCKLIST' });
+        assert.match(result.status.main.error, /503/);
+        assert.equal(result.status.main.kept, count, '2.1\'s list is kept, not the older bundled one');
+        assert.equal((await send(ext, { action: 'EXPLAIN_SITE', hostname: 'oldlist.example.biz' })).filtered, true);
+    } finally {
+        await context.unroute(GITHUB, down);
+        await context.unroute(MIRROR, down);
+    }
+    await send(ext, { action: 'UPDATE_BLOCKLIST' });
+    assert.equal((await send(ext, { action: 'EXPLAIN_SITE', hostname: 'oldlist.example.biz' })).filtered, false);
+    await ext.close();
+});
+
+async function sessionKeys() {
+    return worker.evaluate(async () => Object.keys(await chrome.storage.session.get(null)));
+}
+
+test('turning off "close tabs with blurred media" forgets the pages remembered for it', async () => {
+    const ext = await extensionPage();
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { blurEnabled: true, panicCloseFlagged: true } });
+    const tab = await context.newPage();
+    await tab.goto(`https://${PLAIN}/flagged.html?forget`);
+    await until(async () => (await sessionKeys()).includes('flaggedTabs'), { message: 'the tab to be flagged' });
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { panicCloseFlagged: false } });
+    await until(async () => {
+        const keys = await sessionKeys();
+        return !keys.includes('flaggedTabs') && !keys.includes('recentPages');
+    }, { message: 'the page trail to be forgotten' });
+    // Still on the site, with the option off: nothing new is remembered.
+    await tab.goto(`https://${PLAIN}/plain.html?forget-2`);
+    await ext.waitForTimeout(500);
+    assert.ok(!(await sessionKeys()).includes('recentPages'));
+    await tab.close();
+    await ext.close();
+});
+
+// Earlier tests may have emptied the site lists.
+async function filterTestSite(ext) {
+    const settings = await send(ext, { action: 'GET_SETTINGS' });
+    if (!settings.customDomains.includes(FILTERED)) {
+        await send(ext, { action: 'UPDATE_SETTINGS', settings: { customDomains: [...settings.customDomains, FILTERED], excludedSites: settings.excludedSites.filter(site => site !== FILTERED) } });
+    }
+}
+
+test('the panic preview gives counts only and changes nothing', async () => {
+    const ext = await extensionPage();
+    await filterTestSite(ext);
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html?preview`);
+    const preview = await send(ext, { action: 'PANIC_PREVIEW' });
+    assert.equal(preview.ok, true);
+    assert.ok(preview.tabs >= 1);
+    assert.ok(preview.pages >= 1);
+    assert.equal(preview.safePage, 'blank');
+    assert.ok(!JSON.stringify(preview).includes('example.com'), 'no addresses');
+    assert.equal(tab.isClosed(), false);
+    await tab.close();
+    await ext.close();
+});
+
+test('panic can open the built-in quiet page', async () => {
+    const ext = await extensionPage();
+    await filterTestSite(ext);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { panicSafeBuiltin: true, panicShowSafe: true } });
+    const filtered = await context.newPage();
+    await filtered.goto(`https://${FILTERED}/gallery.html?quiet`);
+    const opened = context.waitForEvent('page', page => page.url().endsWith('/safe.html'));
+    const result = await send(ext, { action: 'PANIC' });
+    assert.equal(result.ok, true);
+    const safe = await opened;
+    await safe.waitForLoadState();
+    assert.equal(await safe.title(), 'New Tab');
+    assert.ok((await safe.locator('#time').textContent()).length > 0);
+    await send(ext, { action: 'UPDATE_SETTINGS', settings: { panicSafeBuiltin: false, panicShowSafe: false } });
+    await safe.close();
+    await ext.close();
+});
+
+test('pausing until the browser restarts ends after a day at most', async () => {
+    const ext = await extensionPage();
+    const paused = await send(ext, { action: 'SNOOZE', minutes: 'restart' });
+    assert.equal(paused.enabled, false);
+    assert.equal(paused.pauseEndsOnRestart, true);
+    const day = 24 * 60 * 60 * 1000;
+    assert.ok(Math.abs(paused.pausedUntil - Date.now() - day) < 60000);
+    const resumed = await send(ext, { action: 'RESUME' });
+    assert.equal(resumed.enabled, true);
+    assert.equal(resumed.pauseEndsOnRestart, false);
+    assert.equal(resumed.pausedUntil, 0);
+    await ext.close();
+});
+
+test('the self-check reports names and counts, and "Forget now" drops the page lists', async () => {
+    const ext = await extensionPage();
+    await filterTestSite(ext);
+    const tab = await context.newPage();
+    await tab.goto(`https://${FILTERED}/gallery.html?selfcheck`);
+    await until(async () => (await sessionKeys()).includes('sweepByTab'), { message: 'the sweep list' });
+    const check = await send(ext, { action: 'SELF_CHECK', model: true });
+    assert.equal(check.ok, true);
+    assert.ok(check.list.count > 1000);
+    assert.equal(check.model.ok, true, check.model.error);
+    assert.ok(check.stored.session.some(entry => entry.key === 'sweepByTab'));
+    assert.ok(check.stored.local.some(entry => entry.key === 'settings.customDomains'));
+    assert.equal(typeof check.migration.waiting, 'boolean');
+    assert.ok(!JSON.stringify(check).includes(FILTERED), 'no addresses');
+    const forgot = await send(ext, { action: 'FORGET_NOW' });
+    assert.equal(forgot.ok, true);
+    assert.ok(!(await sessionKeys()).includes('sweepByTab'));
+    // The Settings page runs it too.
+    await ext.getByRole('button', { name: 'Run self-check' }).click();
+    await ext.getByText('Adult-site list', { exact: true }).last().waitFor();
+    await ext.getByText(/^Works \(loaded and checked an image/).waitFor({ timeout: 30000 });
+    await tab.close();
+    await ext.close();
+});
+
+test('the popup puts Panic first with a preview, offers pause choices and shows the update card once', async () => {
+    const ext = await extensionPage();
+    await ext.evaluate(() => chrome.storage.local.set({ welcome: { reason: 'update', from: '2.1.1' } }));
+    const popup = await popupFor(`https://${PLAIN}/plain.html`);
+    await popup.getByText('Updated from 2.1.1.').waitFor();
+    await popup.getByText(/^(No tabs to close|Closes \d+ tabs?) · /).waitFor();
+    const order = await popup.evaluate(() => {
+        const panicButton = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Panic');
+        const filterTitle = [...document.querySelectorAll('*')].find(element => element.textContent.trim() === 'Filter this site' && !element.children.length);
+        return Boolean(panicButton && filterTitle && (panicButton.compareDocumentPosition(filterTitle) & Node.DOCUMENT_POSITION_FOLLOWING));
+    });
+    assert.ok(order, 'Panic comes before the site controls');
+    await popup.getByRole('button', { name: 'Got it' }).click();
+    await until(async () => !(await ext.evaluate(() => chrome.storage.local.get('welcome'))).welcome, { message: 'the card to be dismissed' });
+    await popup.getByRole('button', { name: 'Pause…' }).click();
+    await popup.getByRole('button', { name: 'Until restart' }).click();
+    await popup.getByText('Paused until the browser restarts (at most a day).').waitFor();
+    await popup.getByRole('button', { name: 'Resume now' }).click();
+    await until(async () => (await send(ext, { action: 'GET_SETTINGS' })).enabled === true, { message: 'resume' });
+    await popup.close();
     await ext.close();
 });

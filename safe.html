@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <!-- Panic's built-in safe page: a plain title, no icon and nothing about the extension. -->
+    <title>New Tab</title>
+    <link rel="icon" href="data:,">
+    <style>
+        :root { color-scheme: light dark; --bg: #f7f7f5; --fg: #2b2b2b; --muted: #8a8a86; }
+        @media (prefers-color-scheme: dark) { :root { --bg: #1c1c1c; --fg: #e8e8e6; --muted: #8f8f8b; } }
+        html, body { height: 100%; margin: 0; }
+        body {
+            background: var(--bg); color: var(--fg);
+            font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box;
+        }
+        main { text-align: center; }
+        #time { font-size: clamp(48px, 14vw, 96px); font-weight: 300; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+        #date { color: var(--muted); margin-top: 4px; }
+    </style>
+</head>
+<body>
+    <main>
+        <div id="time"></div>
+        <div id="date"></div>
+    </main>
+    <script src="safe.js"></script>
+</body>
+</html>

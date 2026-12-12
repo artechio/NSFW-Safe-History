@@ -26,3 +26,5 @@ npm-debug.log*
 # Chrome extension specific
 *.crx
 *.pem 
+# Release packages (npm run release)
+nsfw-safe-history-*.zip

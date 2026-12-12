@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
-const { BLOCKLIST_URL, parseHosts } = require('../src/lib/domains');
+const { BLOCKLIST_URL, parseHosts, acceptBlocklist } = require('../src/lib/domains');
 
 const outputFile = path.join(__dirname, '../assets/blocklist.txt');
 
@@ -27,6 +27,10 @@ download(BLOCKLIST_URL)
     .then(text => {
         const domains = parseHosts(text).sort();
         if (!domains.length) throw new Error('Parsed blocklist was empty');
+        // The same guard the extension uses: a copy under half the size of the bundled one
+        // (a block page, a cut-off download) never replaces it.
+        const previous = fs.existsSync(outputFile) ? parseHosts(fs.readFileSync(outputFile, 'utf8')).length : 0;
+        if (!acceptBlocklist(domains, previous)) throw new Error(`Downloaded list has ${domains.length} domains, under half of the bundled ${previous}; keeping the bundled copy`);
         fs.mkdirSync(path.dirname(outputFile), { recursive: true });
         fs.writeFileSync(outputFile, `${domains.join('\n')}\n`);
         console.log(`Wrote ${domains.length} domains to ${outputFile}`);

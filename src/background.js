@@ -1,5 +1,5 @@
 const { parseHosts, parseDomainList, acceptBlocklist, hostMatches, matchingEntry, isExcluded, siteKey, BLOCKLIST_URL, BLOCKLIST_MIRROR_URL, BLOCKLIST_INTERVAL_MS } = require('./lib/domains');
-const { SETTINGS_KEY, SNOOZE_MS, normalizeWebUrl, normalizeSettings, historyScanStart, normalizeCleanRange, blurSettingsChanged, needsContentScript } = require('./lib/settings');
+const { SETTINGS_KEY, SNOOZE_MS, RESTART_SNOOZE_MS, normalizeWebUrl, normalizeSettings, historyScanStart, normalizeCleanRange, blurSettingsChanged, needsContentScript } = require('./lib/settings');
 const { isNsfwPrediction } = require('./lib/scores');
 const { readDomains, writeDomains, listKeys, deleteKeys } = require('./lib/blocklistDb');
 const { hostLooksLikeCaptcha, urlLooksLikeCaptcha } = require('./lib/captcha');
@@ -85,32 +85,68 @@ const CONTENT_SCRIPT_ID = 'nsh-page';
 // True while the old synced settings couldn't be read: nothing is written to local storage
 // then, so the copy is tried again instead of defaults replacing your 2.1 settings for good.
 let syncUnread = false;
+// Changes made while the old settings were unreadable. They're kept in memory and laid over
+// the old settings once those are copied, so nothing you change meanwhile is lost.
+let unsavedPatch = {};
+// After this many failed reads (or on a new install, where there's nothing of 2.1's to lose)
+// the copy is given up and the settings are stored as they are.
+const SYNC_READ_LIMIT = 3;
+let syncGiveUp = false;
 // Test builds only: make the next reads of sync storage fail.
 let e2eBreakSync = false;
+
+// Removes the old synced copy. A flag stored with the settings marks it as still to do, so a
+// service worker stopped halfway finishes the job on its next start.
+async function clearOldSync() {
+    if (!chrome.storage.sync) return;
+    try {
+        await chrome.storage.sync.clear();
+        await chrome.storage.local.remove('syncClearPending');
+    } catch (error) {
+        console.warn('Clearing old synced settings failed', error);
+    }
+}
 
 function loadStoredSettings() {
     if (!settingsLoad) {
         settingsLoad = (async () => {
-            const local = await chrome.storage.local.get(SETTINGS_KEY);
-            if (local[SETTINGS_KEY]) return normalizeSettings(local[SETTINGS_KEY]);
+            const local = await chrome.storage.local.get([SETTINGS_KEY, 'syncClearPending', 'syncReadFailures']);
+            if (local[SETTINGS_KEY]) {
+                if (local.syncClearPending) clearOldSync();
+                return normalizeSettings(local[SETTINGS_KEY]);
+            }
             let synced = {};
+            let gaveUp = false;
             if (chrome.storage.sync) {
                 try {
                     if (typeof __E2E__ !== 'undefined' && __E2E__ && e2eBreakSync) throw new Error('Test failure');
                     synced = await chrome.storage.sync.get(null);
                 } catch (error) {
-                    console.warn('Reading old synced settings failed', error);
-                    syncUnread = true;
-                    return normalizeSettings({});
+                    const failures = (local.syncReadFailures || 0) + 1;
+                    if (failures < SYNC_READ_LIMIT && !syncGiveUp) {
+                        console.warn('Reading old synced settings failed', error);
+                        await chrome.storage.local.set({ syncReadFailures: failures }).catch(() => {});
+                        syncUnread = true;
+                        return normalizeSettings(unsavedPatch);
+                    }
+                    console.warn('Reading old synced settings failed again; starting from the defaults', error);
+                    synced = {};
+                    gaveUp = true;
                 }
             }
             syncUnread = false;
-            const migrated = normalizeSettings(synced);
-            await chrome.storage.local.set({ [SETTINGS_KEY]: migrated, syncMigratedAt: Date.now() });
+            const migrated = normalizeSettings({ ...synced, ...unsavedPatch });
+            unsavedPatch = {};
             // Copied: the old synced copy (with your site lists) leaves your browser account.
-            if (chrome.storage.sync && Object.keys(synced || {}).length) {
-                await chrome.storage.sync.clear().catch(error => console.warn('Clearing old synced settings failed', error));
-            }
+            // An unreadable copy is removed too: nothing will ever read it again.
+            const clear = Boolean(chrome.storage.sync) && (gaveUp || Object.keys(synced || {}).length > 0);
+            await chrome.storage.local.set({
+                [SETTINGS_KEY]: migrated,
+                syncMigratedAt: Date.now(),
+                syncMigration: gaveUp ? 'unreadable' : (Object.keys(synced || {}).length ? 'copied' : 'nothing'),
+                ...(clear ? { syncClearPending: true } : {})
+            });
+            if (clear) await clearOldSync();
             return migrated;
         })().finally(() => {
             settingsLoad = null;
@@ -133,11 +169,19 @@ function saveSettings(partial) {
         // The old synced settings couldn't be read: try once more before writing anything.
         if (syncUnread) settingsCache = null;
         const current = await getSettings();
-        const next = normalizeSettings({ ...current, ...partial });
+        const patch = { ...partial };
         // Turning the extension back on by hand ends a snooze.
-        if (partial.enabled === true && !('pausedUntil' in partial)) next.pausedUntil = 0;
-        // Still unreadable: keep the change for now, but don't store defaults over 2.1 settings.
-        if (!syncUnread) await chrome.storage.local.set({ [SETTINGS_KEY]: next });
+        if (partial.enabled === true && !('pausedUntil' in partial)) patch.pausedUntil = 0;
+        const next = normalizeSettings({ ...current, ...patch });
+        if (syncUnread) {
+            // Still unreadable: keep the change in memory, but don't store defaults over 2.1
+            // settings. Nothing in storage changed, so react here instead of in onChanged.
+            unsavedPatch = { ...unsavedPatch, ...patch };
+            applySettings(next);
+            reactToSettings(current, next).catch(error => console.warn('Settings reload failed', error));
+            return next;
+        }
+        await chrome.storage.local.set({ [SETTINGS_KEY]: next });
         applySettings(next);
         return next;
     });
@@ -352,9 +396,17 @@ const MAIN_KEY = 'main';
 const SOURCE_PREFIX = 'source:';
 
 // The last good main list: its own saved copy, or the copy that came with the extension.
+// Right after an update from 2.1 there is no separate copy yet, only 2.1's combined list,
+// which is usually newer than the bundled one, so that is kept until a download works.
 async function lastGoodMain() {
     const main = await readDomains(MAIN_KEY).catch(() => []);
-    return main.length ? main : loadBundledBlocklist();
+    if (main.length) return main;
+    const keys = await listKeys().catch(() => []);
+    if (!keys.some(key => String(key).startsWith(SOURCE_PREFIX))) {
+        const combined = await readDomains().catch(() => []);
+        if (combined.length) return combined;
+    }
+    return loadBundledBlocklist();
 }
 
 // What a fresh main list is compared with: the last one downloaded, or before the first
@@ -894,13 +946,14 @@ async function flagTab(tabId, hostname, pageUrl) {
 
 // newUrl: the tab's new address. A flag stays while the tab is on the same site (feeds
 // change the address without loading a new page); it's cleared when it moves to another site.
-async function unflagTab(tabId, newUrl) {
+// keepTrail: false while panic's "close tabs" option is off, so no new pages are remembered.
+async function unflagTab(tabId, newUrl, keepTrail = true) {
     await flaggedLoad;
     if (!flaggedTabs.has(tabId)) return;
     const entry = flaggedTabs.get(tabId);
     if (newUrl && entry.host && siteKey(hostnameOf(newUrl)) === siteKey(entry.host)) {
         // Still on that site: remember this page too, so panic can remove it from history.
-        if (isWebUrl(newUrl) && !entry.urls.includes(newUrl)) {
+        if (keepTrail && isWebUrl(newUrl) && !entry.urls.includes(newUrl)) {
             entry.urls = [...entry.urls, newUrl].slice(-MAX_FLAGGED_URLS);
             await saveFlagged();
         }
@@ -908,6 +961,98 @@ async function unflagTab(tabId, newUrl) {
     }
     flaggedTabs.delete(tabId);
     await saveFlagged();
+}
+
+// Drops the pages remembered for panic (when its option is switched off, or on request).
+async function forgetPageTrail() {
+    await flaggedLoad;
+    await recentLoad;
+    flaggedTabs.clear();
+    recentPages.clear();
+    await saveRecent();
+    await sessionStore.remove(['flaggedTabs', 'recentPages']).catch(() => {});
+}
+
+// "Forget now" in Settings: every page address the extension holds for open tabs. Pages of
+// filtered sites still waiting to be swept are removed from history first, so forgetting them
+// never leaves them behind.
+async function forgetNow() {
+    const pending = await updateSweep(map => {
+        const urls = Object.values(map).flat();
+        for (const key of Object.keys(map)) delete map[key];
+        return urls;
+    });
+    if (pending.length) await deleteAll(pending).catch(error => console.warn('Sweep before forgetting failed', error));
+    await sessionStore.remove(SWEEP_KEY).catch(() => {});
+    await forgetPageTrail();
+    return { ok: true, swept: pending.length };
+}
+
+// ---- Self-check (Settings only): what the extension holds and whether its parts work ----
+
+// Names and sizes only, never the values: a list's length, an object's number of keys.
+function describeStored(values) {
+    return Object.entries(values || {}).map(([key, value]) => ({
+        key,
+        size: Array.isArray(value) ? value.length : value && typeof value === 'object' ? Object.keys(value).length : null
+    })).sort((a, b) => a.key.localeCompare(b.key));
+}
+
+async function selfCheck({ model = false } = {}) {
+    await bootBlocklist();
+    const settings = await getSettings();
+    const local = await chrome.storage.local.get(null);
+    const session = await sessionStore.get(null).catch(() => ({}));
+    let syncKeys = null;
+    if (chrome.storage.sync) {
+        try {
+            syncKeys = Object.keys(await chrome.storage.sync.get(null)).length;
+        } catch (error) {
+            syncKeys = null;
+        }
+    }
+    const { [SETTINGS_KEY]: storedSettings, ...otherLocal } = local;
+    const lists = ['customDomains', 'excludedSites', 'blurDisabledSites', 'alwaysBlurSites', 'searchKeywords', 'extraBlocklists']
+        .map(key => ({ key: `settings.${key}`, size: (settings[key] || []).length }));
+    const saved = await listKeys().catch(() => []);
+    let registered = null;
+    if (chrome.scripting && chrome.scripting.getRegisteredContentScripts) {
+        registered = (await chrome.scripting.getRegisteredContentScripts({ ids: [CONTENT_SCRIPT_ID] }).catch(() => [])).length > 0;
+    }
+    const result = {
+        version: chrome.runtime.getManifest().version,
+        migration: {
+            at: Number(local.syncMigratedAt) || 0,
+            outcome: local.syncMigration || (local.syncMigratedAt ? 'copied' : ''),
+            waiting: syncUnread,
+            failures: Number(local.syncReadFailures) || 0,
+            clearPending: Boolean(local.syncClearPending),
+            syncKeys
+        },
+        stored: {
+            local: [...describeStored(otherLocal), ...(storedSettings ? lists : [])],
+            session: describeStored(session),
+            lists: saved.map(String).map(key => key.startsWith(SOURCE_PREFIX) ? 'extra list' : key).sort()
+        },
+        list: { ...(await getBlocklistStatus()), lastUpdate: settings.lastBlocklistUpdate || 0 },
+        pageScript: { needed: needsContentScript(settings), registered },
+        capabilities: await getCapabilities()
+    };
+    if (model) result.model = await testModel();
+    return result;
+}
+
+// Loads the model and checks the extension's own icon with it.
+async function testModel() {
+    if (!chrome.offscreen) return { ok: false, error: 'This browser can’t run the on-device model' };
+    const started = Date.now();
+    try {
+        const predictions = await schedule(() => requestClassify(chrome.runtime.getURL('assets/icon128.png')));
+        if (!predictions.length) throw new Error('The model gave no answer');
+        return { ok: true, ms: Date.now() - started };
+    } catch (error) {
+        return { ok: false, error: error.message || 'The model failed to load' };
+    }
 }
 
 // ---- Explanations and previews (Settings and popup only) ----
@@ -1189,21 +1334,46 @@ function watchDownloads() {
 
 const PANIC_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
+// A tab still loading has its destination in pendingUrl.
+const tabUrl = tab => tab.pendingUrl || tab.url;
+
+// The tabs panic closes: filtered ones, and optionally those where the model blurred
+// something on an ordinary site, or on a site set to "All media".
+async function panicTargets(settings) {
+    await flaggedLoad;
+    const tabs = await chrome.tabs.query({});
+    const filtered = tabs.filter(tab => urlIsProtected(tabUrl(tab), settings));
+    const flagged = settings.panicCloseFlagged
+        ? tabs.filter(tab => !filtered.includes(tab)
+            && (flaggedTabs.has(tab.id) || isAlwaysBlurred(hostnameOf(tabUrl(tab)))))
+        : [];
+    return { tabs, filtered, flagged, targets: [...filtered, ...flagged] };
+}
+
+// Where panic sends you: the built-in quiet page, your own page, or a blank tab.
+function safePageOf(settings) {
+    if (settings.panicSafeBuiltin) return { url: chrome.runtime.getURL('safe.html') };
+    return settings.panicSafeUrl ? { url: settings.panicSafeUrl } : {};
+}
+
+// What panic would do right now, as counts only (no addresses leave the service worker).
+async function panicPreview() {
+    await bootBlocklist();
+    const settings = await getSettings();
+    const { filtered, flagged, targets } = await panicTargets(settings);
+    const urls = new Set();
+    for (const tab of filtered) for (const url of [...await peekSweep(tab.id), tabUrl(tab)]) urls.add(url);
+    for (const tab of flagged) for (const url of [...((flaggedTabs.get(tab.id) || {}).urls || []), tabUrl(tab)]) if (isWebUrl(url)) urls.add(url);
+    const items = await collectHistoryItems(Date.now() - PANIC_LOOKBACK_MS).catch(() => []);
+    for (const item of items) if (shouldCleanHistoryItem(item, settings)) urls.add(item.url);
+    return { tabs: targets.length, pages: urls.size, safePage: settings.panicSafeBuiltin ? 'builtin' : settings.panicSafeUrl ? 'custom' : 'blank' };
+}
+
 async function panic() {
     await bootBlocklist();
     const settings = await getSettings();
-    await flaggedLoad;
-    const tabs = await chrome.tabs.query({});
-    // A tab still loading has its destination in pendingUrl.
-    const urlOf = tab => tab.pendingUrl || tab.url;
-    const filtered = tabs.filter(tab => urlIsProtected(urlOf(tab), settings));
-    // Optionally also tabs where the model blurred something on an ordinary site, or on a site
-    // set to "All media".
-    const flagged = settings.panicCloseFlagged
-        ? tabs.filter(tab => !filtered.includes(tab)
-            && (flaggedTabs.has(tab.id) || isAlwaysBlurred(hostnameOf(urlOf(tab)))))
-        : [];
-    const targets = [...filtered, ...flagged];
+    const { tabs, filtered, flagged, targets } = await panicTargets(settings);
+    const urlOf = tabUrl;
     const byWindow = new Map();
     for (const tab of tabs) byWindow.set(tab.windowId, (byWindow.get(tab.windowId) || 0) + 1);
     const closingByWindow = new Map();
@@ -1216,7 +1386,7 @@ async function panic() {
 
     // Speed first: a tab stays in any window that would otherwise close (your safe page, or a
     // blank tab), then everything goes at once.
-    const safe = settings.panicSafeUrl ? { url: settings.panicSafeUrl } : {};
+    const safe = safePageOf(settings);
     const opened = new Set();
     await Promise.all([...closingByWindow].map(async ([windowId, closing]) => {
         if (closing < byWindow.get(windowId)) return;
@@ -1308,20 +1478,25 @@ function syncContentScripts() {
 
 // ---- Snooze: pause everything for a while, then turn back on by itself ----
 
+// minutes: how long, or 'restart' for until the browser next starts (at most a day, since
+// phones rarely restart the browser).
 async function snooze(minutes) {
-    const pausedUntil = Date.now() + (Number(minutes) > 0 ? Number(minutes) * 60000 : SNOOZE_MS);
+    const untilRestart = minutes === 'restart';
+    const length = untilRestart ? RESTART_SNOOZE_MS : (Number(minutes) > 0 ? Number(minutes) * 60000 : SNOOZE_MS);
+    const pausedUntil = Date.now() + length;
     chrome.alarms.create('resume', { when: pausedUntil });
-    return saveSettings({ enabled: false, pausedUntil });
+    return saveSettings({ enabled: false, pausedUntil, pauseEndsOnRestart: untilRestart });
 }
 
 async function resume() {
     await chrome.alarms.clear('resume');
-    return saveSettings({ enabled: true, pausedUntil: 0 });
+    return saveSettings({ enabled: true, pausedUntil: 0, pauseEndsOnRestart: false });
 }
 
-async function resumeIfDue() {
+async function resumeIfDue({ startup = false } = {}) {
     const settings = await getSettings();
     if (!settings.pausedUntil) return;
+    if (startup && settings.pauseEndsOnRestart) return resume();
     if (Date.now() >= settings.pausedUntil - 1000) await resume();
     else if (!(await chrome.alarms.get('resume'))) chrome.alarms.create('resume', { when: settings.pausedUntil });
 }
@@ -1497,6 +1672,15 @@ function handleMessage(message, sender, sendResponse) {
     // so the update from 2.1 can be checked without reloading the extension.
     if (typeof __E2E__ !== 'undefined' && __E2E__ && message.action === 'E2E_FORGET_SETTINGS') {
         settingsCache = null;
+        syncUnread = false;
+        unsavedPatch = {};
+        syncGiveUp = false;
+        e2eBreakSync = Boolean(message.breakSync);
+        sendResponse({ ok: true });
+        return undefined;
+    }
+    // Test builds only: sync storage breaks or recovers without a restart.
+    if (typeof __E2E__ !== 'undefined' && __E2E__ && message.action === 'E2E_BREAK_SYNC') {
         e2eBreakSync = Boolean(message.breakSync);
         sendResponse({ ok: true });
         return undefined;
@@ -1549,6 +1733,12 @@ function handleMessage(message, sender, sendResponse) {
             return respond(resume(), sendResponse);
         case 'PANIC':
             return respond(panic().then(result => ({ ok: true, ...result })), sendResponse, { ok: false });
+        case 'PANIC_PREVIEW':
+            return respond(panicPreview().then(result => ({ ok: true, ...result })), sendResponse, { ok: false });
+        case 'SELF_CHECK':
+            return respond(selfCheck({ model: message.model === true }).then(result => ({ ok: true, ...result })), sendResponse, { ok: false });
+        case 'FORGET_NOW':
+            return respond(forgetNow(), sendResponse, { ok: false });
         case 'EXPORT_SETTINGS':
             return respond(getSettings().then(settings => ({ ok: true, backup: exportSettings(settings, chrome.runtime.getManifest().version) })), sendResponse, { ok: false });
         case 'IMPORT_SETTINGS':
@@ -1613,21 +1803,26 @@ async function notifyTabs(rescan) {
     await Promise.all(tabs.map(tab => chrome.tabs.sendMessage(tab.id, { action: 'SETTINGS_CHANGED', rescan }).catch(() => {})));
 }
 
+// What follows a change of settings: badges, menus, the page script, open pages, lists.
+async function reactToSettings(oldValue, newValue) {
+    await refreshAllBadges();
+    if (!oldValue || !newValue || ['showContextMenu', 'enabled', 'blurEnabled'].some(key => oldValue[key] !== newValue[key])) await setupContextMenus();
+    if (needsContentScript(oldValue) !== needsContentScript(newValue)) await syncContentScripts();
+    await notifyTabs(blurSettingsChanged(oldValue, newValue));
+    // Panic's page trail is kept only while its option is on.
+    if (oldValue && newValue && oldValue.panicCloseFlagged && !newValue.panicCloseFlagged) await forgetPageTrail();
+    if (oldValue && newValue && JSON.stringify(oldValue.extraBlocklists) !== JSON.stringify(newValue.extraBlocklists)) {
+        await bootBlocklist();
+        await updateBlocklist(true);
+    }
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes[SETTINGS_KEY]) return;
     const { oldValue, newValue } = changes[SETTINGS_KEY];
     settingsCache = null;
     getSettings()
-        .then(async () => {
-            await refreshAllBadges();
-            if (!oldValue || !newValue || ['showContextMenu', 'enabled', 'blurEnabled'].some(key => oldValue[key] !== newValue[key])) await setupContextMenus();
-            if (needsContentScript(oldValue) !== needsContentScript(newValue)) await syncContentScripts();
-            await notifyTabs(blurSettingsChanged(oldValue, newValue));
-            if (oldValue && newValue && JSON.stringify(oldValue.extraBlocklists) !== JSON.stringify(newValue.extraBlocklists)) {
-                await bootBlocklist();
-                await updateBlocklist(true);
-            }
-        })
+        .then(() => reactToSettings(oldValue, newValue))
         .catch(error => console.warn('Settings reload failed', error));
 });
 
@@ -1652,7 +1847,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         const settings = await getSettings();
         // Pages are remembered only for panic's "close tabs where something was blurred".
         if (settings.panicCloseFlagged) await notePage(tabId, url);
-        await unflagTab(tabId, url);
+        await unflagTab(tabId, url, settings.panicCloseFlagged);
         if (!settings.panicCloseFlagged) return;
         // "All media" sites aren't checked by the model, so they're flagged here for panic.
         const host = hostnameOf(url);
@@ -1717,12 +1912,20 @@ if (chrome.permissions && chrome.permissions.onRemoved) chrome.permissions.onRem
 // Not every start-up fires another event, so the pause timer and page script are checked here.
 chrome.runtime.onStartup.addListener(() => {
     if (failureStore === chrome.storage.local) chrome.storage.local.remove(FAILURE_KEY).catch(() => {});
-    resumeIfDue().catch(error => console.warn('Resume failed', error));
+    resumeIfDue({ startup: true }).catch(error => console.warn('Resume failed', error));
     syncContentScripts().catch(error => console.warn('Page script sync failed', error));
     bootBlocklist();
 });
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(({ reason, previousVersion } = {}) => {
+    // A new install has no 2.1 settings to wait for.
+    if (reason === 'install') syncGiveUp = true;
+    // A one-time card in the popup: a short tour after installing, what changed after an
+    // update to a new feature version. Dismissed from the popup.
+    const minor = version => String(version || '').split('.').slice(0, 2).join('.');
+    if (reason === 'install' || (reason === 'update' && minor(previousVersion) !== minor(chrome.runtime.getManifest().version))) {
+        chrome.storage.local.set({ welcome: { reason, from: previousVersion || '' } }).catch(() => {});
+    }
     saveSettings({})
         .then(() => enforcePermissions())
         .catch(error => console.warn('Settings init failed', error));

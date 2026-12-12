@@ -121,3 +121,11 @@ test('lock time accepts the offered choices only; panic safe-page switch is off 
     assert.equal(normalizeSettings({}).panicShowSafe, false);
     assert.equal(normalizeSettings({ panicShowSafe: true }).panicShowSafe, true);
 });
+
+test('the built-in safe page and the pause until restart are off unless chosen', () => {
+    assert.equal(normalizeSettings({}).panicSafeBuiltin, false);
+    assert.equal(normalizeSettings({ panicSafeBuiltin: 'yes' }).panicSafeBuiltin, false);
+    assert.equal(normalizeSettings({ panicSafeBuiltin: true }).panicSafeBuiltin, true);
+    assert.equal(normalizeSettings({}).pauseEndsOnRestart, false);
+    assert.equal(normalizeSettings({ pauseEndsOnRestart: true }).pauseEndsOnRestart, true);
+});
