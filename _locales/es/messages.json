@@ -1,4 +1,10 @@
 {
+  "extName": {
+    "message": "Fadeshade – Limpia historial y difumina NSFW"
+  },
+  "extShortName": {
+    "message": "Fadeshade"
+  },
   "extDescription": {
     "message": "Borra los sitios para adultos del historial al visitarlos y difumina imágenes NSFW en tu dispositivo, sin subir nada"
   },

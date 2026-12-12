@@ -1,6 +1,6 @@
 # Polski
 
-**Nazwa:** NSFW Safe History
+**Nazwa:** Fadeshade – czyści historię, rozmywa NSFW
 
 **Krótki opis / podsumowanie AMO:**
 Usuwa strony dla dorosłych z historii przeglądania podczas wizyty i rozmywa obrazy NSFW na urządzeniu — bez wysyłania
@@ -9,7 +9,7 @@ Usuwa strony dla dorosłych z historii przeglądania podczas wizyty i rozmywa ob
 
 **Opis:**
 
-NSFW Safe History nie dopuszcza, by strony dla dorosłych zostawały w historii przeglądania, i rozmywa obrazy oraz filmy NSFW — wszystko na Twoim urządzeniu.
+Fadeshade nie dopuszcza, by strony dla dorosłych zostawały w historii przeglądania, i rozmywa obrazy oraz filmy NSFW — wszystko na Twoim urządzeniu.
 
 Co robi
 • Usuwa wizyty na stronach dla dorosłych z historii na bieżąco. Każda wizyta jest sprawdzana z listą około 75 000 domen dla dorosłych zapisaną na urządzeniu.
@@ -23,4 +23,4 @@ Co robi
 Prywatność
 Bez konta, bez śledzenia, bez reklam. Historia, zawartość stron i obrazy nigdy nie są wysyłane. Jedyne pobieranie to publiczna lista domen dla dorosłych w formie tekstu, pobierana co tydzień bez żadnych danych użytkownika.
 
-Otwarte źródło (MIT): https://github.com/artechio/NSFW-Safe-History
+Otwarte źródło (MIT): https://github.com/artechio/fadeshade

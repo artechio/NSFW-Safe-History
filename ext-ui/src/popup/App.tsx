@@ -424,7 +424,7 @@ export function PopupApp() {
               className="size-8 rounded-lg"
             />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <h1 className="truncate text-sm font-semibold tracking-tight">NSFW Safe History</h1>
+              <h1 className="truncate text-sm font-semibold tracking-tight">Fadeshade</h1>
               <p
                 className="text-muted-foreground truncate text-[11px] leading-snug"
                 title={pageSupported ? host : undefined}
@@ -507,9 +507,11 @@ export function PopupApp() {
             <p className="text-[12px] font-medium leading-snug">
               {welcome.reason === "install"
                 ? t("Visits to adult sites now leave your history as you browse.")
-                : welcome.from
-                  ? t("Updated from {version}.", { version: welcome.from })
-                  : t("Updated from an earlier version.")}
+                : welcome.from && Number(welcome.from.split(".")[0]) < 3
+                  ? t("NSFW Safe History is now Fadeshade: same extension, same settings.")
+                  : welcome.from
+                    ? t("Updated from {version}.", { version: welcome.from })
+                    : t("Updated from an earlier version.")}
             </p>
             <p className="text-muted-foreground text-[11px] leading-snug">
               {welcome.reason === "install"

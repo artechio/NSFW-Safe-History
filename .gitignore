@@ -29,3 +29,4 @@ npm-debug.log*
 *.pem 
 # Release packages (npm run release)
 nsfw-safe-history-*.zip
+fadeshade-*.zip

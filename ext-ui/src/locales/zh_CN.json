@@ -23,7 +23,7 @@
   "No site to filter": "没有可过滤的网站",
   "Use at least 4 characters": "请至少输入 4 个字符",
   "Backup file is not valid JSON": "备份文件不是有效的 JSON",
-  "Not an NSFW Safe History backup": "不是 NSFW Safe History 的备份文件",
+  "Not a Fadeshade backup": "不是 Fadeshade 的备份文件",
   "The server answered {status}": "服务器返回 {status}",
   "Last updated: {date} at {time}": "上次更新：{date} {time}",
   "Settings locked again. Enter your passcode to keep editing.": "设置已重新锁定。请输入密码以继续编辑。",
@@ -369,5 +369,6 @@
   },
   "Removed {count} matching visit.|Removed {count} matching visits.": {
     "other": "已删除 {count} 条匹配的访问记录。"
-  }
+  },
+  "NSFW Safe History is now Fadeshade: same extension, same settings.": "NSFW Safe History 现已更名为 Fadeshade：还是同一个扩展，设置保持不变。"
 }

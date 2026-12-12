@@ -1,6 +1,6 @@
 # Español
 
-**Nombre:** NSFW Safe History
+**Nombre:** Fadeshade – Limpia historial y difumina NSFW
 
 **Descripción breve / resumen de AMO:**
 Borra los sitios para adultos del historial al visitarlos y difumina imágenes NSFW en tu dispositivo, sin subir nada
@@ -9,7 +9,7 @@ Borra los sitios para adultos del historial al visitarlos y difumina imágenes N
 
 **Descripción:**
 
-NSFW Safe History mantiene los sitios para adultos fuera de tu historial y difumina imágenes y videos NSFW, todo en tu propio dispositivo.
+Fadeshade mantiene los sitios para adultos fuera de tu historial y difumina imágenes y videos NSFW, todo en tu propio dispositivo.
 
 Qué hace
 • Elimina del historial las visitas a sitios para adultos en el momento. Cada visita se compara con una lista de unos 75 000 dominios para adultos guardada en el dispositivo.
@@ -23,4 +23,4 @@ Qué hace
 Privacidad
 Sin cuenta, sin rastreo, sin anuncios. Tu historial, el contenido de las páginas y las imágenes nunca se suben. La única descarga es una lista pública en texto de dominios para adultos, que se obtiene cada semana sin ningún dato del usuario.
 
-Código abierto (MIT): https://github.com/artechio/NSFW-Safe-History
+Código abierto (MIT): https://github.com/artechio/fadeshade

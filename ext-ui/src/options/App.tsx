@@ -81,7 +81,7 @@ const BACKEND_MESSAGES = [
   marker("No site to filter"),
   marker("Use at least 4 characters"),
   marker("Backup file is not valid JSON"),
-  marker("Not an NSFW Safe History backup"),
+  marker("Not a Fadeshade backup"),
 ]
 void BACKEND_MESSAGES
 
@@ -544,7 +544,7 @@ export function OptionsApp() {
       const url = URL.createObjectURL(blob)
       const link = document.createElement("a")
       link.href = url
-      link.download = `nsfw-safe-history-settings-${new Date().toISOString().slice(0, 10)}.json`
+      link.download = `fadeshade-settings-${new Date().toISOString().slice(0, 10)}.json`
       link.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
       toast.success(t("Settings exported"))
@@ -656,7 +656,7 @@ export function OptionsApp() {
               className="size-9 rounded-lg"
             />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <h1 className="text-lg font-semibold tracking-tight">NSFW Safe History</h1>
+              <h1 className="text-lg font-semibold tracking-tight">Fadeshade</h1>
               <p className="text-muted-foreground text-xs leading-snug">
                 {t("Control which sites appear in your history and when to blur adult content.")}
               </p>

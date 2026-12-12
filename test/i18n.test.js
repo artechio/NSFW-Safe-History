@@ -24,7 +24,9 @@ test('the browser-level texts exist in every language', () => {
         for (const [name, { message }] of Object.entries(messages)) {
             assert.ok(message && message.trim(), `${locale}: ${name} is empty`);
         }
-        // Edge and Chrome refuse descriptions over 132 characters.
+        // The stores refuse names over 45 and descriptions over 132 characters.
+        assert.ok(messages.extName.message.length <= 45, `${locale}: name too long`);
+        assert.ok(messages.extName.message.startsWith('Fadeshade'), `${locale}: name must start with Fadeshade`);
         assert.ok(messages.extDescription.message.length <= 132, `${locale}: description too long`);
     }
     const background = fs.readFileSync(path.join(root, 'src/background.js'), 'utf8');

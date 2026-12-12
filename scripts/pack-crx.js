@@ -21,7 +21,7 @@ function parseArgs(argv) {
 async function main() {
   const args = parseArgs(process.argv);
   const version = require('../package.json').version;
-  const crxPath = args.crx || path.resolve(`nsfw-safe-history-${version}.crx`);
+  const crxPath = args.crx || path.resolve(`fadeshade-${version}.crx`);
   const keyPath = args.key || path.resolve('.extension-key.pem');
   const createdFromEnv = Boolean(process.env.EXTENSION_PRIVATE_KEY);
 

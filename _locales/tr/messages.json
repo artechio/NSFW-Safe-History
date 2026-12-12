@@ -1,4 +1,10 @@
 {
+  "extName": {
+    "message": "Fadeshade – Geçmişi temizle, NSFW'yi bulandır"
+  },
+  "extShortName": {
+    "message": "Fadeshade"
+  },
   "extDescription": {
     "message": "Yetişkin sitelerini ziyarette geçmişten siler, uygunsuz görselleri cihazda bulanıklaştırır — hiçbir şey yüklenmez"
   },

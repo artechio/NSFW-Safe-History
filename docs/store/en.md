@@ -1,6 +1,6 @@
 # English
 
-**Name:** NSFW Safe History
+**Name:** Fadeshade – History Cleaner & NSFW Blur
 
 **Short description / AMO summary:**
 Clear adult sites from browsing history on visit and blur NSFW images on-device — no upload
@@ -9,7 +9,7 @@ Clear adult sites from browsing history on visit and blur NSFW images on-device 
 
 **Description:**
 
-NSFW Safe History keeps adult sites out of your browsing history and blurs NSFW images and videos, all on your own device.
+Fadeshade keeps adult sites out of your browsing history and blurs NSFW images and videos, all on your own device.
 
 What it does
 • Removes adult visits from history as they happen. Each visit is checked against an on-device list of about 75,000 adult domains.
@@ -23,4 +23,4 @@ What it does
 Privacy
 No account, no tracking, no ads. Your history, page contents and images are never uploaded. The only download is a public plain-text list of adult domains, fetched weekly without any user data.
 
-Open source (MIT): https://github.com/artechio/NSFW-Safe-History
+Open source (MIT): https://github.com/artechio/fadeshade

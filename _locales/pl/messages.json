@@ -1,4 +1,10 @@
 {
+  "extName": {
+    "message": "Fadeshade – czyści historię, rozmywa NSFW"
+  },
+  "extShortName": {
+    "message": "Fadeshade"
+  },
   "extDescription": {
     "message": "Usuwa strony dla dorosłych z historii przeglądania podczas wizyty i rozmywa obrazy NSFW na urządzeniu — bez wysyłania"
   },

@@ -1,6 +1,6 @@
 # Türkçe
 
-**Ad:** NSFW Safe History
+**Ad:** Fadeshade – Geçmişi temizle, NSFW'yi bulandır
 
 **Kısa açıklama / AMO özeti:**
 Yetişkin sitelerini ziyarette geçmişten siler, uygunsuz görselleri cihazda bulanıklaştırır — hiçbir şey yüklenmez
@@ -9,7 +9,7 @@ Yetişkin sitelerini ziyarette geçmişten siler, uygunsuz görselleri cihazda b
 
 **Açıklama:**
 
-NSFW Safe History yetişkin sitelerinin tarama geçmişinizde kalmasını önler ve uygunsuz görselleri ve videoları bulanıklaştırır; hepsi kendi cihazınızda.
+Fadeshade yetişkin sitelerinin tarama geçmişinizde kalmasını önler ve uygunsuz görselleri ve videoları bulanıklaştırır; hepsi kendi cihazınızda.
 
 Neler yapar
 • Yetişkin sitesi ziyaretlerini anında geçmişten siler. Her ziyaret, cihazdaki yaklaşık 75.000 yetişkin alan adından oluşan listeyle karşılaştırılır.
@@ -23,4 +23,4 @@ Neler yapar
 Gizlilik
 Hesap yok, izleme yok, reklam yok. Geçmişiniz, sayfa içerikleri ve görseller asla yüklenmez. Tek indirme, haftada bir hiçbir kullanıcı verisi gönderilmeden alınan, yetişkin alan adlarının herkese açık düz metin listesidir.
 
-Açık kaynak (MIT): https://github.com/artechio/NSFW-Safe-History
+Açık kaynak (MIT): https://github.com/artechio/fadeshade

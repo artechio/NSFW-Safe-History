@@ -1,14 +1,16 @@
 <div align="center">
 
-<img src="assets/icon128.png" width="96" alt="NSFW Safe History icon">
+<img src="assets/icon128.png" width="96" alt="Fadeshade icon">
 
-# NSFW Safe History
+# Fadeshade
+
+<sub>Formerly NSFW Safe History.</sub>
 
 **Keep adult sites out of your browser history, and blur NSFW images on your own device.**
 
 [![Microsoft Edge Add-ons](https://img.shields.io/badge/Edge%20Add--ons-Install-0078D4?logo=microsoftedge&logoColor=white)](https://microsoftedge.microsoft.com/addons/detail/nsfw-safe-history/ajhlgoaigfcfjlhmkghchilnponmdfoa)
-[![Latest release](https://img.shields.io/github/v/release/artechio/NSFW-Safe-History?label=release)](https://github.com/artechio/NSFW-Safe-History/releases/latest)
-[![Build](https://img.shields.io/github/actions/workflow/status/artechio/NSFW-Safe-History/build-extension.yml?branch=main&label=build)](https://github.com/artechio/NSFW-Safe-History/actions/workflows/build-extension.yml)
+[![Latest release](https://img.shields.io/github/v/release/artechio/fadeshade?label=release)](https://github.com/artechio/fadeshade/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/artechio/fadeshade/build-extension.yml?branch=main&label=build)](https://github.com/artechio/fadeshade/actions/workflows/build-extension.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [Install](#install) · [Features](#features) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Changelog](CHANGELOG.md)
@@ -43,8 +45,8 @@ Works in Microsoft Edge (desktop and Android), Chrome, Brave, Opera, Vivaldi and
 | Where | How |
 | --- | --- |
 | **Microsoft Edge Add-ons** (recommended) | [Get it from the store](https://microsoftedge.microsoft.com/addons/detail/nsfw-safe-history/ajhlgoaigfcfjlhmkghchilnponmdfoa). Updates are automatic. |
-| **GitHub Release** (any Chromium browser) | Download `nsfw-safe-history-*.zip` from the [latest release](https://github.com/artechio/NSFW-Safe-History/releases/latest) and unzip it. Open `edge://extensions` or `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick the folder that contains `manifest.json`. |
-| **Firefox** (desktop, to try it) | Download `nsfw-safe-history-firefox-*.zip` from the [latest release](https://github.com/artechio/NSFW-Safe-History/releases/latest). Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and pick the ZIP. It stays until Firefox restarts. |
+| **GitHub Release** (any Chromium browser) | Download `fadeshade-*.zip` from the [latest release](https://github.com/artechio/fadeshade/releases/latest) and unzip it. Open `edge://extensions` or `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick the folder that contains `manifest.json`. |
+| **Firefox** (desktop, to try it) | Download `fadeshade-firefox-*.zip` from the [latest release](https://github.com/artechio/fadeshade/releases/latest). Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and pick the ZIP. It stays until Firefox restarts. |
 
 ## Features
 
@@ -173,9 +175,9 @@ Load the `dist/` folder as an unpacked extension.
 | `npm run build:firefox` | Copy `dist/` to `dist-firefox/` with the Firefox manifest (run `npm run build` first) |
 | `npm run i18n:check` | Check that every interface text is translated in `ext-ui/src/locales/` |
 | `npm run update-blocklist` | Refresh `assets/blocklist.txt` from the Steven Black list (a much smaller download is refused) |
-| `npm run release` | Refresh the bundled list, build, check `dist/` has no test-only code, and zip it as `nsfw-safe-history-<version>.zip`, with `nsfw-safe-history-firefox-<version>.zip` and a source ZIP for store review (`-- --keep-list` skips the refresh, `-- --check` only checks) |
+| `npm run release` | Refresh the bundled list, build, check `dist/` has no test-only code, and zip it as `fadeshade-<version>.zip`, with `fadeshade-firefox-<version>.zip` and a source ZIP for store review (`-- --keep-list` skips the refresh, `-- --check` only checks) |
 | `npm run download-model` | Refresh the bundled MobileNet weights in `assets/model/` |
-| `npm run generate-icons` | Rebuild the toolbar and light/dark icon sets from `assets/icon.svg` |
+| `npm run generate-icons` | Render `assets/icon.svg` into the extension icons and the 300×300 store logos in `docs/store/` |
 
 **Project layout:**
 
@@ -196,7 +198,7 @@ Every push to `main` builds the extension and publishes a GitHub Release with th
 
 ## Contributing
 
-Bug reports and pull requests are welcome. [Open an issue](https://github.com/artechio/NSFW-Safe-History/issues) for false positives, sites that break, or feature ideas. Run `npm test` before you send a PR.
+Bug reports and pull requests are welcome. [Open an issue](https://github.com/artechio/fadeshade/issues) for false positives, sites that break, or feature ideas. Run `npm test` before you send a PR.
 
 ## License
 

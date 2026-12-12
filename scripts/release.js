@@ -14,7 +14,7 @@ const args = new Set(process.argv.slice(2));
 const run = (command, commandArgs) => execFileSync(command, commandArgs, { cwd: root, stdio: 'inherit' });
 
 // Strings that exist only in the end-to-end test build (webpack --env e2e).
-const TEST_ONLY = ['E2E_FORGET_SETTINGS', 'E2E_BREAK_SYNC', 'e2e-nsfw', 'e2e-error', 'e2eBreakSync'];
+const TEST_ONLY = ['E2E_FORGET_SETTINGS', 'E2E_BREAK_SYNC', 'E2E_REOPEN_DB', 'e2e-nsfw', 'e2e-error', 'e2eBreakSync'];
 
 function checkDist(dist, required) {
     const manifest = JSON.parse(fs.readFileSync(path.join(dist, 'manifest.json'), 'utf8'));
@@ -82,9 +82,9 @@ if (args.has('--check')) {
     run('npm', ['run', 'build']);
     run('npm', ['run', 'build:firefox']);
     const version = checkAll();
-    zipDir(dist, `nsfw-safe-history-${version}.zip`);
-    zipDir(path.join(root, 'dist-firefox'), `nsfw-safe-history-firefox-${version}.zip`);
+    zipDir(dist, `fadeshade-${version}.zip`);
+    zipDir(path.join(root, 'dist-firefox'), `fadeshade-firefox-${version}.zip`);
     // The committed source (uncommitted changes aren't included: commit first).
-    execFileSync('git', ['archive', '--format=zip', '-o', `nsfw-safe-history-source-${version}.zip`, 'HEAD'], { cwd: root, stdio: 'inherit' });
-    console.log(`Wrote nsfw-safe-history-source-${version}.zip`);
+    execFileSync('git', ['archive', '--format=zip', '-o', `fadeshade-source-${version}.zip`, 'HEAD'], { cwd: root, stdio: 'inherit' });
+    console.log(`Wrote fadeshade-source-${version}.zip`);
 }

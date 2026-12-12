@@ -10,4 +10,4 @@ One file per language, for Microsoft Edge Add-ons (Partner Center → Store list
 | [es.md](es.md) | Spanish | Español (all variants) |
 | [tr.md](tr.md) | Turkish | Türkçe |
 
-The name stays "NSFW Safe History" in every language. The short description matches `_locales/<lang>/messages.json` (at most 132 characters).
+The name always starts with "Fadeshade" (from `extName`, at most 45 characters). Store logos: `logo-300.png` (transparent) and `logo-300-dark.png`. The short description matches `_locales/<lang>/messages.json` (at most 132 characters).

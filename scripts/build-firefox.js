@@ -9,7 +9,7 @@ const dist = path.join(root, 'dist');
 const out = path.join(root, 'dist-firefox');
 
 // The add-on's id on addons.mozilla.org. It must never change once the add-on is listed.
-const GECKO_ID = 'nsfw-safe-history@artechio';
+const GECKO_ID = 'fadeshade@artechio';
 
 // The Chromium manifest, changed for Firefox.
 function firefoxManifest(source) {

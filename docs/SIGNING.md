@@ -12,7 +12,7 @@ That is Chrome policy since ~v75: only Chrome Web Store packages carry Google’
 
 **ZIP + Load unpacked** (supported path):
 
-1. Download `nsfw-safe-history-*.zip` from [Releases](https://github.com/artechio/NSFW-Safe-History/releases/latest)
+1. Download `fadeshade-*.zip` from [Releases](https://github.com/artechio/fadeshade/releases/latest)
 2. Unzip
 3. `chrome://extensions` → Developer mode → **Load unpacked** → select the folder with `manifest.json`
 
@@ -22,7 +22,7 @@ That is Chrome policy since ~v75: only Chrome Web Store packages carry Google’
 
 ```bash
 npm run build
-npm run pack:crx -- --key /path/to/extension.pem --crx nsfw-safe-history.crx
+npm run pack:crx -- --key /path/to/extension.pem --crx fadeshade.crx
 ```
 
 Keep any private key out of git (`*.pem` is gitignored). Stable IDs need a reused PEM; see `EXTENSION_PRIVATE_KEY` only if you run a private update channel.
