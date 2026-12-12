@@ -52,67 +52,78 @@ import {
   type PanicPreview,
   type Welcome,
 } from "@/lib/extension"
+import { languageTag, t, tn } from "@/lib/i18n"
 
 // Plain-language lines for "Why?", one per rule that applies.
+function timeOf(at: number) {
+  return new Date(at).toLocaleTimeString(languageTag, { hour: "numeric", minute: "2-digit" })
+}
+
 function explanationLines(why: SiteExplanation): string[] {
   const lines: string[] = []
   if (why.exceptionEntry)
-    lines.push(`In your exceptions (${why.exceptionEntry}), so it isn’t filtered.`)
-  else if (why.customEntry) lines.push(`You added ${why.customEntry} to the sites to filter.`)
-  else if (why.listEntry) lines.push(`On the adult-site list as ${why.listEntry}.`)
-  else lines.push("Not on any list, so visits stay in your history.")
+    lines.push(
+      t("In your exceptions ({site}), so it isn’t filtered.", { site: why.exceptionEntry }),
+    )
+  else if (why.customEntry)
+    lines.push(t("You added {site} to the sites to filter.", { site: why.customEntry }))
+  else if (why.listEntry)
+    lines.push(t("On the adult-site list as {site}.", { site: why.listEntry }))
+  else lines.push(t("Not on any list, so visits stay in your history."))
   if (why.filtered)
     lines.push(
       why.history
-        ? "Visits are removed from history as you browse."
+        ? t("Visits are removed from history as you browse.")
         : why.pausedUntil
-          ? `Paused until ${new Date(why.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, so visits stay for now.`
+          ? t("Paused until {time}, so visits stay for now.", { time: timeOf(why.pausedUntil) })
           : why.enabled === false
-            ? "The extension is off, so visits stay in your history."
-            : "Automatic removal is off; use Remove matching visits.",
+            ? t("The extension is off, so visits stay in your history.")
+            : t("Automatic removal is off; use Remove matching visits."),
     )
   const blur: Record<string, string> = {
-    extension: "The extension is off, so nothing is blurred.",
-    switch: "Blur is switched off.",
-    never: `Blur is off for this site (${why.neverEntry}).`,
-    filtered: "Every image and video is blurred because the site is filtered.",
-    allMedia: `Every image and video is blurred: “All media” is set for ${why.allEntry}.`,
-    model: "Images and videos are checked on your device; only flagged ones are blurred.",
-    untilChecked:
+    extension: t("The extension is off, so nothing is blurred."),
+    switch: t("Blur is switched off."),
+    never: t("Blur is off for this site ({site}).", { site: why.neverEntry || "" }),
+    filtered: t("Every image and video is blurred because the site is filtered."),
+    allMedia: t("Every image and video is blurred: “All media” is set for {site}.", {
+      site: why.allEntry || "",
+    }),
+    model: t("Images and videos are checked on your device; only flagged ones are blurred."),
+    untilChecked: t(
       "Images and videos stay blurred until checked on your device; flagged ones stay blurred.",
-    noModel: "This browser can’t run the on-device model, so nothing is blurred here.",
+    ),
+    noModel: t("This browser can’t run the on-device model, so nothing is blurred here."),
   }
   if (why.blurReason && blur[why.blurReason]) lines.push(blur[why.blurReason])
   return lines
 }
 
 function formatCount(value: number) {
-  return new Intl.NumberFormat().format(value)
-}
-
-function plural(count: number, one: string, many: string) {
-  return `${formatCount(count)} ${count === 1 ? one : many}`
+  return new Intl.NumberFormat(languageTag).format(value)
 }
 
 // "Closes 2 tabs · removes 14 pages" — counts only, worked out when the popup opens.
 function previewLine(preview: PanicPreview | null) {
-  if (!preview?.ok || preview.hidden) return "Closes filtered tabs and cleans the last 24 hours."
-  const tabs = Number(preview.tabs) || 0
-  const pages = Number(preview.pages) || 0
-  const parts = [
-    tabs ? `Closes ${plural(tabs, "tab", "tabs")}` : "No tabs to close",
-    pages ? `removes ${plural(pages, "page", "pages")} from the last 24 hours` : "history is clean",
-  ]
-  return `${parts.join(" · ")}.`
+  if (!preview?.ok || preview.hidden) return t("Closes filtered tabs and cleans the last 24 hours.")
+  const count = Number(preview.tabs) || 0
+  const pageCount = Number(preview.pages) || 0
+  const tabs = tn(count, "{count} tab", "{count} tabs")
+  const pages = tn(pageCount, "{count} page", "{count} pages")
+  if (count && pageCount)
+    return t("Closes {tabs} · removes {pages} from the last 24 hours.", { tabs, pages })
+  if (count) return t("Closes {tabs} · history is clean.", { tabs })
+  if (pageCount) return t("No tabs to close · removes {pages} from the last 24 hours.", { pages })
+  return t("No tabs to close · history is clean.")
 }
 
 // "Until restart" isn't offered on phones: the system restarts the browser often, so the pause
 // could end within minutes.
-const SNOOZE_CHOICES: { value: number | "restart"; label: string; desktopOnly?: boolean }[] = [
-  { value: 15, label: "15 min" },
-  { value: 60, label: "1 hour" },
-  { value: "restart", label: "Until restart", desktopOnly: true },
-]
+const SNOOZE_CHOICES: { value: number | "restart"; label: () => string; desktopOnly?: boolean }[] =
+  [
+    { value: 15, label: () => t("15 min") },
+    { value: 60, label: () => t("1 hour") },
+    { value: "restart", label: () => t("Until restart"), desktopOnly: true },
+  ]
 
 export function PopupApp() {
   const [loading, setLoading] = useState(true)
@@ -156,7 +167,7 @@ export function PopupApp() {
         setAiBlur(status.aiBlur !== false)
         applyStatus(page.supported && page.hostname ? status : null)
       })
-      .catch(() => toast.error("Could not load settings"))
+      .catch(() => toast.error(t("Could not load settings")))
       .finally(() => setLoading(false))
     getLockState()
       .then((state) => setLocked(Boolean(state.locked)))
@@ -233,11 +244,15 @@ export function PopupApp() {
       const deleted = Number(status.deleted) || 0
       if (deleted > 0) {
         toast.success(
-          `Removed ${formatCount(deleted)} earlier ${deleted === 1 ? "visit" : "visits"} to this site.`,
+          tn(
+            deleted,
+            "Removed {count} earlier visit to this site.",
+            "Removed {count} earlier visits to this site.",
+          ),
         )
       }
     } catch {
-      toast.error("Could not update this site")
+      toast.error(t("Could not update this site"))
       try {
         const status = await getSiteStatus(host)
         setFilterSite(Boolean(status.filterActive))
@@ -249,7 +264,7 @@ export function PopupApp() {
 
   function lockedToast() {
     setLocked(true)
-    toast.error("Settings are locked. Unlock them in Settings first.")
+    toast.error(t("Settings are locked. Unlock them in Settings first."))
   }
 
   async function onSiteBlurChange(mode: BlurMode) {
@@ -267,7 +282,7 @@ export function PopupApp() {
       applyStatus(status)
     } catch {
       setSiteBlurState(previous)
-      toast.error("Could not update this site")
+      toast.error(t("Could not update this site"))
     }
   }
 
@@ -281,7 +296,7 @@ export function PopupApp() {
       setPausedUntil(Number(next.pausedUntil) || 0)
       setPauseOnRestart(Boolean(next.pauseEndsOnRestart))
     } catch {
-      toast.error("Could not change the pause")
+      toast.error(t("Could not change the pause"))
     }
   }
 
@@ -295,7 +310,7 @@ export function PopupApp() {
       if (response.error) throw new Error(response.error)
       setWhy(response)
     } catch {
-      toast.error("Could not explain this site")
+      toast.error(t("Could not explain this site"))
     }
   }
 
@@ -307,11 +322,15 @@ export function PopupApp() {
       const closed = Number(response.closed) || 0
       toast.success(
         closed > 0
-          ? `Closed ${formatCount(closed)} ${closed === 1 ? "tab" : "tabs"} and cleaned recent history.`
-          : "No filtered tabs open. Recent history is clean.",
+          ? tn(
+              closed,
+              "Closed {count} tab and cleaned recent history.",
+              "Closed {count} tabs and cleaned recent history.",
+            )
+          : t("No filtered tabs open. Recent history is clean."),
       )
     } catch {
-      toast.error("Panic didn’t finish. Try again.")
+      toast.error(t("Panic didn’t finish. Try again."))
     } finally {
       setPanicking(false)
       refreshPreview()
@@ -323,7 +342,7 @@ export function PopupApp() {
       const response = await getReportUrl(host)
       if (response.url) await chrome.tabs.create({ url: response.url })
     } catch {
-      toast.error("Could not open the report page")
+      toast.error(t("Could not open the report page"))
     }
   }
 
@@ -337,16 +356,16 @@ export function PopupApp() {
       } else if (response?.error) throw new Error(response.error)
     } catch {
       setBlurEnabled(!checked)
-      toast.error("Could not update blur")
+      toast.error(t("Could not update blur"))
     }
   }
 
   function reportClearResult(deleted: number) {
     if (deleted > 0)
       toast.success(
-        `Removed ${formatCount(deleted)} matching ${deleted === 1 ? "visit" : "visits"}.`,
+        tn(deleted, "Removed {count} matching visit.", "Removed {count} matching visits."),
       )
-    else toast.message("No matching visits found for this period.")
+    else toast.message(t("No matching visits found for this period."))
   }
 
   async function onClear() {
@@ -360,7 +379,7 @@ export function PopupApp() {
     try {
       const response = await clearHistory(range)
       if (!response?.ok) {
-        toast.error("Couldn’t remove matching visits. Try again.")
+        toast.error(t("Couldn’t remove matching visits. Try again."))
         return
       }
       reportClearResult(Number(response.deleted) || 0)
@@ -374,19 +393,19 @@ export function PopupApp() {
       } catch {
         // ignore
       }
-      toast.error("Couldn’t remove matching visits. Try again.")
+      toast.error(t("Couldn’t remove matching visits. Try again."))
     } finally {
       setBusy(false)
     }
   }
 
-  const siteLabel = pageSupported ? host : "Filtering isn’t available on this page."
+  const siteLabel = pageSupported ? host : t("Filtering isn’t available on this page.")
 
   const filterDescription = !pageSupported
-    ? "Open a website to change its filtering settings."
+    ? t("Open a website to change its filtering settings.")
     : filterSite
-      ? "Included in filtering. History and blur settings apply."
-      : "Excluded from filtering. Visits stay in your history."
+      ? t("Included in filtering. History and blur settings apply.")
+      : t("Excluded from filtering. Visits stay in your history.")
 
   return (
     <div
@@ -425,10 +444,10 @@ export function PopupApp() {
         {locked && !loading ? (
           <div className="bg-muted/50 flex items-center justify-between gap-2 rounded-lg px-3 py-2">
             <p className="text-[11px] leading-snug">
-              Settings are locked with a passcode. Cleaning and Panic still work.
+              {t("Settings are locked with a passcode. Cleaning and Panic still work.")}
             </p>
             <Button size="sm" variant="outline" onClick={() => chrome.runtime.openOptionsPage()}>
-              Unlock
+              {t("Unlock")}
             </Button>
           </div>
         ) : null}
@@ -436,28 +455,19 @@ export function PopupApp() {
         {!enabled && !loading && pausedUntil ? (
           <div className="bg-muted/50 flex items-center justify-between gap-2 rounded-lg px-3 py-2">
             <p className="text-[11px] leading-snug">
-              {pauseOnRestart ? (
-                "Paused until the browser restarts (at most a day)."
-              ) : (
-                <>
-                  Paused until{" "}
-                  {new Date(pausedUntil).toLocaleTimeString(undefined, {
-                    hour: "numeric",
-                    minute: "2-digit",
-                  })}
-                  . Turns back on by itself.
-                </>
-              )}
+              {pauseOnRestart
+                ? t("Paused until the browser restarts (at most a day).")
+                : t("Paused until {time}. Turns back on by itself.", { time: timeOf(pausedUntil) })}
             </p>
             <Button size="sm" variant="outline" onClick={() => onSnooze()}>
-              Resume now
+              {t("Resume now")}
             </Button>
           </div>
         ) : null}
 
         {!enabled && !loading && !pausedUntil ? (
           <p className="text-muted-foreground text-[11px] leading-snug">
-            Extension is off. Automatic history removal and media blurring are paused.
+            {t("Extension is off. Automatic history removal and media blurring are paused.")}
           </p>
         ) : null}
 
@@ -467,7 +477,7 @@ export function PopupApp() {
             className={mobile ? "h-12 w-full text-sm" : "h-9 w-full"}
             disabled={panicking || loading}
             onClick={onPanic}
-            title="Close every filtered tab and clean the last 24 hours of history"
+            title={t("Close every filtered tab and clean the last 24 hours of history")}
           >
             {panicking ? (
               <HugeiconsIcon
@@ -478,7 +488,7 @@ export function PopupApp() {
             ) : (
               <HugeiconsIcon icon={Alert02Icon} data-icon="inline-start" />
             )}
-            Panic
+            {t("Panic")}
           </Button>
           <p
             className="text-muted-foreground text-center text-[11px] leading-snug"
@@ -492,19 +502,27 @@ export function PopupApp() {
           <div
             className="bg-muted/50 flex flex-col gap-1.5 rounded-lg px-3 py-2"
             role="status"
-            aria-label={welcome.reason === "install" ? "Getting started" : "What’s new"}
+            aria-label={welcome.reason === "install" ? t("Getting started") : t("What’s new")}
           >
             <p className="text-[12px] font-medium leading-snug">
               {welcome.reason === "install"
-                ? "Visits to adult sites now leave your history as you browse."
-                : `Updated from ${welcome.from || "an earlier version"}.`}
+                ? t("Visits to adult sites now leave your history as you browse.")
+                : welcome.from
+                  ? t("Updated from {version}.", { version: welcome.from })
+                  : t("Updated from an earlier version.")}
             </p>
             <p className="text-muted-foreground text-[11px] leading-snug">
               {welcome.reason === "install"
-                ? "Panic closes those tabs in one tap. Blur, a passcode lock and more are in Settings."
+                ? t(
+                    "Panic closes those tabs in one tap. Blur, a passcode lock and more are in Settings.",
+                  )
                 : welcome.migration === "unreadable"
-                  ? "Your earlier settings couldn’t be read, so the defaults are in use. Check your site lists in Settings, or import a backup."
-                  : "Your settings are now kept on this device instead of your browser account. New: a quiet safe page for Panic, more pause choices and a self-check in Settings."}
+                  ? t(
+                      "Your earlier settings couldn’t be read, so the defaults are in use. Check your site lists in Settings, or import a backup.",
+                    )
+                  : t(
+                      "Your settings are now kept on this device instead of your browser account. New: a quiet safe page for Panic, more pause choices and a self-check in Settings.",
+                    )}
             </p>
             <div className="flex gap-2">
               <Button
@@ -516,7 +534,7 @@ export function PopupApp() {
                   chrome.runtime.openOptionsPage()
                 }}
               >
-                Open Settings
+                {t("Open Settings")}
               </Button>
               <Button
                 size="sm"
@@ -524,7 +542,7 @@ export function PopupApp() {
                 className={mobile ? "h-10 px-4" : undefined}
                 onClick={onDismissWelcome}
               >
-                Got it
+                {t("Got it")}
               </Button>
             </div>
           </div>
@@ -532,7 +550,7 @@ export function PopupApp() {
 
         <Card size="sm" className="gap-0 py-2.5">
           <CardHeader className="gap-0.5">
-            <CardTitle>Filter this site</CardTitle>
+            <CardTitle>{t("Filter this site")}</CardTitle>
             <CardDescription>
               {filterDescription}{" "}
               {pageSupported ? (
@@ -542,7 +560,7 @@ export function PopupApp() {
                   aria-expanded={Boolean(why)}
                   className="text-foreground underline-offset-2 hover:underline"
                 >
-                  {why ? "Hide" : "Why?"}
+                  {why ? t("Hide") : t("Why?")}
                 </button>
               ) : null}
             </CardDescription>
@@ -567,9 +585,9 @@ export function PopupApp() {
 
         <Card size="sm" className="gap-0 py-2.5">
           <CardHeader className="gap-0.5">
-            <CardTitle>Blur adult images and videos</CardTitle>
+            <CardTitle>{t("Blur adult images and videos")}</CardTitle>
             <CardDescription>
-              Blurs detected adult media, including ads, on your device.
+              {t("Blurs detected adult media, including ads, on your device.")}
             </CardDescription>
             <CardAction>
               <Switch
@@ -582,7 +600,7 @@ export function PopupApp() {
           {pageSupported && blurEnabled && enabled ? (
             <CardContent className="flex flex-col gap-2 pt-2">
               <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] leading-snug">Blur on this site</span>
+                <span className="text-[12px] leading-snug">{t("Blur on this site")}</span>
                 <ToggleGroup
                   type="single"
                   variant="outline"
@@ -592,28 +610,28 @@ export function PopupApp() {
                   onValueChange={(value) => onSiteBlurChange(value as BlurMode)}
                   className="grid w-full grid-cols-3"
                   disabled={loading}
-                  aria-label="Blur on this site"
+                  aria-label={t("Blur on this site")}
                 >
                   <ToggleGroupItem
                     value="never"
                     className="w-full"
-                    title="Don’t blur anything on this site"
+                    title={t("Don’t blur anything on this site")}
                   >
-                    Off
+                    {t("Off")}
                   </ToggleGroupItem>
                   <ToggleGroupItem
                     value="auto"
                     className="w-full"
-                    title="Blur only what the on-device check flags as adult"
+                    title={t("Blur only what the on-device check flags as adult")}
                   >
-                    Detected
+                    {t("Detected")}
                   </ToggleGroupItem>
                   <ToggleGroupItem
                     value="always"
                     className="w-full"
-                    title="Blur every image and video on this site"
+                    title={t("Blur every image and video on this site")}
                   >
-                    All media
+                    {t("All media")}
                   </ToggleGroupItem>
                 </ToggleGroup>
               </div>
@@ -624,7 +642,7 @@ export function PopupApp() {
                   className="text-muted-foreground hover:text-foreground flex items-center gap-1 self-start text-[11px] underline-offset-2 hover:underline"
                 >
                   <HugeiconsIcon icon={Flag02Icon} className="size-3" />
-                  Something blurred by mistake? Report it
+                  {t("Something blurred by mistake? Report it")}
                 </button>
               ) : null}
             </CardContent>
@@ -632,7 +650,9 @@ export function PopupApp() {
           {!aiBlur && !loading ? (
             <CardContent className="pt-2">
               <p className="text-muted-foreground text-[11px] leading-snug">
-                This browser can’t run the on-device model, so only sites you filter are blurred.
+                {t(
+                  "This browser can’t run the on-device model, so only sites you filter are blurred.",
+                )}
               </p>
             </CardContent>
           ) : null}
@@ -640,10 +660,11 @@ export function PopupApp() {
 
         <Card size="sm" className="gap-2 py-2.5">
           <CardHeader className="gap-0.5">
-            <CardTitle>Remove matching visits</CardTitle>
+            <CardTitle>{t("Remove matching visits")}</CardTitle>
             <CardDescription>
-              Remove visits to filtered sites from the selected period. Other visits stay in your
-              history.
+              {t(
+                "Remove visits to filtered sites from the selected period. Other visits stay in your history.",
+              )}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2.5">
@@ -661,16 +682,16 @@ export function PopupApp() {
               disabled={busy || loading}
             >
               <ToggleGroupItem value="today" className="w-full">
-                Today
+                {t("Today")}
               </ToggleGroupItem>
               <ToggleGroupItem value="week" className="w-full">
-                This week
+                {t("This week")}
               </ToggleGroupItem>
               <ToggleGroupItem value="month" className="w-full">
-                This month
+                {t("This month")}
               </ToggleGroupItem>
               <ToggleGroupItem value="all" className="w-full">
-                All time
+                {t("All time")}
               </ToggleGroupItem>
             </ToggleGroup>
 
@@ -690,18 +711,18 @@ export function PopupApp() {
                 <HugeiconsIcon icon={Delete02Icon} data-icon="inline-start" />
               )}
               {busy
-                ? "Removing matching visits…"
+                ? t("Removing matching visits…")
                 : confirmAll
-                  ? "Yes, remove from all time"
-                  : "Remove matching visits"}
+                  ? t("Yes, remove from all time")
+                  : t("Remove matching visits")}
             </Button>
             {confirmAll ? (
               <div className="flex items-center justify-between gap-2">
                 <p className="text-muted-foreground text-[11px] leading-snug">
-                  This removes matching visits from all time and can’t be undone.
+                  {t("This removes matching visits from all time and can’t be undone.")}
                 </p>
                 <Button variant="ghost" size="sm" onClick={() => setConfirmAll(false)}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
               </div>
             ) : null}
@@ -709,19 +730,21 @@ export function PopupApp() {
         </Card>
 
         {stats && showStats ? (
-          <div className="grid grid-cols-2 gap-2" aria-label="Cleanup stats">
+          <div className="grid grid-cols-2 gap-2" aria-label={t("Cleanup stats")}>
             <div className="bg-muted/50 flex flex-col gap-0.5 rounded-lg px-3 py-2">
               <span className="text-sm font-semibold tabular-nums">
                 {formatCount(stats.removedToday)}
               </span>
-              <span className="text-muted-foreground text-[11px] leading-snug">Removed today</span>
+              <span className="text-muted-foreground text-[11px] leading-snug">
+                {t("Removed today")}
+              </span>
             </div>
             <div className="bg-muted/50 flex flex-col gap-0.5 rounded-lg px-3 py-2">
               <span className="text-sm font-semibold tabular-nums">
                 {formatCount(stats.removedTotal)}
               </span>
               <span className="text-muted-foreground text-[11px] leading-snug">
-                Removed in total
+                {t("Removed in total")}
               </span>
             </div>
           </div>
@@ -736,7 +759,7 @@ export function PopupApp() {
             onClick={() => chrome.runtime.openOptionsPage()}
           >
             <HugeiconsIcon icon={Settings02Icon} data-icon="inline-start" />
-            Settings
+            {t("Settings")}
           </Button>
           {enabled ? (
             <Button
@@ -745,16 +768,16 @@ export function PopupApp() {
               disabled={loading}
               onClick={() => setPauseChoices(!pauseChoices)}
               aria-expanded={pauseChoices}
-              title="Turn everything off for a while; it turns back on by itself"
+              title={t("Turn everything off for a while; it turns back on by itself")}
             >
               <HugeiconsIcon icon={PauseIcon} data-icon="inline-start" />
-              Pause…
+              {t("Pause…")}
             </Button>
           ) : null}
           {enabled && pauseChoices ? (
             <div
               className={mobile ? "grid grid-cols-2 gap-2 px-1" : "grid grid-cols-3 gap-2 px-1"}
-              aria-label="Pause for"
+              aria-label={t("Pause for")}
             >
               {SNOOZE_CHOICES.filter((choice) => !(mobile && choice.desktopOnly)).map((choice) => (
                 <Button
@@ -764,7 +787,7 @@ export function PopupApp() {
                   className={mobile ? "h-11" : undefined}
                   onClick={() => onSnooze(choice.value)}
                 >
-                  {choice.label}
+                  {choice.label()}
                 </Button>
               ))}
             </div>

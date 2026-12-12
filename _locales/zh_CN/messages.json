@@ -1,0 +1,32 @@
+{
+  "extDescription": {
+    "message": "访问成人网站时自动从浏览历史中清除，并在本机模糊不适宜图片——不上传任何内容"
+  },
+  "cmdToggleBlur": {
+    "message": "开启或关闭媒体模糊"
+  },
+  "cmdToggleSiteFilter": {
+    "message": "过滤或停止过滤当前网站"
+  },
+  "cmdCleanToday": {
+    "message": "删除今天的匹配访问记录"
+  },
+  "cmdPanic": {
+    "message": "紧急隐藏：关闭被过滤的标签页并清理最近的历史记录"
+  },
+  "cmdToggleSiteBlur": {
+    "message": "为当前网站开启或关闭模糊"
+  },
+  "menuToggleSiteFilter": {
+    "message": "过滤或停止过滤此网站"
+  },
+  "menuToggleSiteBlur": {
+    "message": "为此网站开启或关闭模糊"
+  },
+  "menuPanic": {
+    "message": "紧急隐藏：关闭被过滤的标签页"
+  },
+  "menuBlurThis": {
+    "message": "模糊此项"
+  }
+}

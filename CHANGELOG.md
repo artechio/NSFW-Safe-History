@@ -2,6 +2,17 @@
 
 All notable changes to NSFW Safe History are documented here.
 
+## [2.7.0] — 2026-12-12
+
+### Added
+- **Languages:** the popup, Settings, Self-check, the right-click menu, the shortcut names and the store description now come in Chinese (Simplified), Polish, Spanish and Turkish as well as English. The language follows the browser's; every Spanish variant uses the Spanish translation
+- **Firefox (desktop, 128 or later):** a separate build, `nsfw-safe-history-firefox-<version>.zip`, for addons.mozilla.org. The on-device model runs in the extension's background page, as Firefox has no offscreen documents. Clearing a filtered site's data when its tab closes removes cookies and stored site data there; the cache-only choice isn't offered, because Firefox can't clear one site's cache. Firefox for Android isn't supported: it has no history API
+- **Settings → “Allow access to websites”** when the browser hasn't granted access to all sites (Firefox asks for it separately), and a matching Self-check row
+- Every release also carries `nsfw-safe-history-source-<version>.zip`, the source for store review
+
+### Changed
+- Numbers, dates and times follow the interface language; “1 domain” is no longer “1 domains”
+
 ## [2.6.1] — 2026-12-12
 
 The version for the store after 2.1.1 (2.5.5 and 2.6.0 were never uploaded).

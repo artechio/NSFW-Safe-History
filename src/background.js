@@ -4,6 +4,7 @@ const { isNsfwPrediction } = require('./lib/scores');
 const { readDomains, writeDomains, listKeys, deleteKeys } = require('./lib/blocklistDb');
 const { hostLooksLikeCaptcha, urlLooksLikeCaptcha } = require('./lib/captcha');
 const { LruCache } = require('./lib/lru');
+const { createClassifier, scriptLoader } = require('./lib/classifier');
 const { exportSettings, parseBackup } = require('./lib/backup');
 const { STATS_KEY, normalizeStats, addRemoved } = require('./lib/stats');
 const { searchQuery, buildLabelSet, buildCustomLabelSet, keywordMatcher, normalizeKeywords, queryLooksFiltered } = require('./lib/search');
@@ -222,6 +223,15 @@ function getBlocklistLabels() {
     return blocklistLabels;
 }
 
+// A text from _locales in the browser's language, or English.
+function message(name, fallback) {
+    try {
+        return (chrome.i18n && chrome.i18n.getMessage(name)) || fallback;
+    } catch (error) {
+        return fallback;
+    }
+}
+
 function hostnameOf(url) {
     try {
         return new URL(url).hostname;
@@ -306,12 +316,16 @@ async function getCapabilities() {
         // Not available on every browser.
     }
     return {
-        aiBlur: Boolean(chrome.offscreen),
+        aiBlur: canClassify,
         incognitoAllowed,
         shortcuts: Boolean(chrome.commands),
         contextMenus: Boolean(chrome.contextMenus),
         // Blur and tab disguise need this; without it they can't run in pages.
         pageScripts: Boolean(chrome.scripting && chrome.scripting.registerContentScripts),
+        // Firefox can't clear one site's cache, only its cookies and stored data.
+        siteDataCache: !IS_FIREFOX,
+        hostAccess: await chrome.permissions.contains({ origins: ['<all_urls>'] }).catch(() => true),
+        browser: IS_FIREFOX ? 'firefox' : 'chromium',
         permissions: { downloads, browsingData }
     };
 }
@@ -607,6 +621,14 @@ function bootBlocklist() {
     return blocklistReady;
 }
 
+// Where the model runs: Chromium's offscreen document, or, in Firefox (no offscreen documents,
+// but a background page with a DOM), this background page itself.
+const IS_FIREFOX = chrome.runtime.getURL('').startsWith('moz-extension:');
+const pageModel = !chrome.offscreen && typeof document !== 'undefined' && typeof document.createElement === 'function'
+    ? createClassifier({ loadLibrary: scriptLoader(chrome.runtime.getURL('assets/vendor/nsfwjs.min.js')), getURL: path => chrome.runtime.getURL(path) })
+    : null;
+const canClassify = Boolean(chrome.offscreen) || Boolean(pageModel);
+
 // The offscreen document is reused across service-worker restarts so the model stays loaded;
 // an alarm closes it after a few idle minutes.
 // The promise is stored before the first await, so parallel callers share one creation
@@ -677,6 +699,7 @@ function withTimeout(promise, ms, message) {
 }
 
 async function requestClassify(url) {
+    if (pageModel) return withTimeout(pageModel.classifyUrl(url), CLASSIFY_TIMEOUT_MS, 'Classification timed out');
     touchOffscreen();
     let lastError = null;
     for (let attempt = 0; attempt < 10; attempt += 1) {
@@ -732,7 +755,7 @@ async function classifyForTab(urls, sender) {
         };
     }
 
-    if (!chrome.offscreen) return skip();
+    if (!canClassify) return skip();
 
     const results = await Promise.all(list.map(async url => {
         if (urlLooksLikeCaptcha(url)) return { url, nsfw: false };
@@ -1072,7 +1095,7 @@ async function selfCheck({ model = false } = {}) {
 
 // Loads the model and checks the extension's own icon with it.
 async function testModel() {
-    if (!chrome.offscreen) return { ok: false, error: 'This browser can’t run the on-device model' };
+    if (!canClassify) return { ok: false, error: 'This browser can’t run the on-device model' };
     const started = Date.now();
     try {
         const predictions = await schedule(() => requestClassify(chrome.runtime.getURL('assets/icon128.png')));
@@ -1104,7 +1127,7 @@ async function explainSite(hostname) {
         if (neverEntry) blurReason = 'never';
         else if (filtered) [blur, blurReason] = ['all', 'filtered'];
         else if (allEntry) [blur, blurReason] = ['all', 'allMedia'];
-        else if (chrome.offscreen) [blur, blurReason] = ['detected', settings.blurUntilChecked ? 'untilChecked' : 'model'];
+        else if (canClassify) [blur, blurReason] = ['detected', settings.blurUntilChecked ? 'untilChecked' : 'model'];
         else blurReason = 'noModel';
     }
     return {
@@ -1322,6 +1345,14 @@ async function cleanSiteData(urls, mode) {
         .filter(Boolean));
     const closed = origins.filter(origin => !openSites.has(siteKey(hostnameOf(origin))));
     if (!closed.length) return;
+    if (IS_FIREFOX) {
+        // Firefox removes data by hostname, and only for these types; its cache can't be
+        // cleared for one site, so "cache only" isn't offered there.
+        if (mode !== 'all') return;
+        const hostnames = [...new Set(closed.map(hostnameOf).filter(Boolean))];
+        await chrome.browsingData.remove({ hostnames }, { cookies: true, indexedDB: true, localStorage: true, serviceWorkers: true });
+        return;
+    }
     const types = mode === 'all'
         ? { cache: true, cacheStorage: true, cookies: true, indexedDB: true, localStorage: true, serviceWorkers: true, fileSystems: true }
         : { cache: true, cacheStorage: true };
@@ -1639,12 +1670,12 @@ async function setupContextMenus() {
         const contexts = ['page', 'image', 'video', 'frame', 'link'];
         const documentUrlPatterns = ['http://*/*', 'https://*/*'];
         chrome.contextMenus.create({ id: 'nsh-root', title: 'NSFW Safe History', contexts, documentUrlPatterns });
-        chrome.contextMenus.create({ id: 'toggle-site-filter', parentId: 'nsh-root', title: 'Filter or stop filtering this site', contexts, documentUrlPatterns });
-        chrome.contextMenus.create({ id: 'toggle-site-blur', parentId: 'nsh-root', title: 'Turn blur on or off for this site', contexts, documentUrlPatterns });
-        chrome.contextMenus.create({ id: 'panic', parentId: 'nsh-root', title: 'Panic: close filtered tabs', contexts, documentUrlPatterns });
+        chrome.contextMenus.create({ id: 'toggle-site-filter', parentId: 'nsh-root', title: message('menuToggleSiteFilter', 'Filter or stop filtering this site'), contexts, documentUrlPatterns });
+        chrome.contextMenus.create({ id: 'toggle-site-blur', parentId: 'nsh-root', title: message('menuToggleSiteBlur', 'Turn blur on or off for this site'), contexts, documentUrlPatterns });
+        chrome.contextMenus.create({ id: 'panic', parentId: 'nsh-root', title: message('menuPanic', 'Panic: close filtered tabs'), contexts, documentUrlPatterns });
         // Only useful while blur is on: it blurs that image or video now, flagged or not.
         if (settings.enabled && settings.blurEnabled) {
-            chrome.contextMenus.create({ id: 'reblur', title: 'Blur this', contexts: ['image', 'video'], documentUrlPatterns });
+            chrome.contextMenus.create({ id: 'reblur', title: message('menuBlurThis', 'Blur this'), contexts: ['image', 'video'], documentUrlPatterns });
         }
     });
 }
@@ -1670,7 +1701,7 @@ async function getSiteStatus(frameHostname, tabHostname) {
         inExcluded,
         blurDisabled: isBlurDisabled(tabHost),
         alwaysBlur: !captchaFrame && isAlwaysBlurred(tabHost),
-        aiBlur: Boolean(chrome.offscreen),
+        aiBlur: canClassify,
         captchaFrame,
         hostname: frameHost || tabHost,
         tabHostname: tabHost

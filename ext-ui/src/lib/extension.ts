@@ -202,6 +202,9 @@ export type Capabilities = {
   shortcuts: boolean
   contextMenus: boolean
   pageScripts: boolean
+  siteDataCache?: boolean
+  hostAccess?: boolean
+  browser?: "chromium" | "firefox"
   permissions: { downloads: boolean; browsingData: boolean }
   error?: string
 }
@@ -231,6 +234,20 @@ export function requestPermission(permission: "downloads" | "browsingData"): Pro
     }
     try {
       chrome.permissions.request({ permissions: [permission] }, (granted) => {
+        void chrome.runtime.lastError
+        resolve(Boolean(granted))
+      })
+    } catch {
+      resolve(false)
+    }
+  })
+}
+
+// Firefox lets you take back an add-on's access to websites; this asks for it again.
+export function requestHostAccess(): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      chrome.permissions.request({ origins: ["<all_urls>"] }, (granted) => {
         void chrome.runtime.lastError
         resolve(Boolean(granted))
       })

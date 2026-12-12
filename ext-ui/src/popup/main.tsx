@@ -3,6 +3,9 @@ import { createRoot } from "react-dom/client"
 import { Toaster } from "@/components/ui/sonner"
 import { PopupApp } from "@/popup/App"
 import "@/index.css"
+import { applyDocumentLanguage } from "@/lib/i18n"
+
+applyDocumentLanguage()
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

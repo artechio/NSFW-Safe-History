@@ -1,0 +1,32 @@
+{
+  "extDescription": {
+    "message": "Borra los sitios para adultos del historial al visitarlos y difumina imágenes NSFW en tu dispositivo, sin subir nada"
+  },
+  "cmdToggleBlur": {
+    "message": "Activar o desactivar el difuminado"
+  },
+  "cmdToggleSiteFilter": {
+    "message": "Filtrar o dejar de filtrar el sitio actual"
+  },
+  "cmdCleanToday": {
+    "message": "Eliminar las visitas coincidentes de hoy"
+  },
+  "cmdPanic": {
+    "message": "Pánico: cerrar las pestañas filtradas y limpiar el historial reciente"
+  },
+  "cmdToggleSiteBlur": {
+    "message": "Activar o desactivar el difuminado en el sitio actual"
+  },
+  "menuToggleSiteFilter": {
+    "message": "Filtrar o dejar de filtrar este sitio"
+  },
+  "menuToggleSiteBlur": {
+    "message": "Activar o desactivar el difuminado en este sitio"
+  },
+  "menuPanic": {
+    "message": "Pánico: cerrar las pestañas filtradas"
+  },
+  "menuBlurThis": {
+    "message": "Difuminar esto"
+  }
+}

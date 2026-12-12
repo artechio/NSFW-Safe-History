@@ -32,7 +32,7 @@
 - **You decide which sites count.** Add sites to filter, or make exceptions to the list, in one click from the popup.
 - **Panic button.** One tap at the top of the popup, or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>, closes every filtered tab and cleans the last 24 hours of history. The popup says beforehand how many tabs and pages it would remove.
 
-Works in Microsoft Edge (desktop and Android), Chrome, Brave, Opera, Vivaldi and other Chromium browsers (Manifest V3).
+Works in Microsoft Edge (desktop and Android), Chrome, Brave, Opera, Vivaldi and other Chromium browsers (Manifest V3), and in Firefox 128+ on desktop. In English, Chinese (Simplified), Polish, Spanish and Turkish.
 
 </td>
 </tr>
@@ -44,6 +44,7 @@ Works in Microsoft Edge (desktop and Android), Chrome, Brave, Opera, Vivaldi and
 | --- | --- |
 | **Microsoft Edge Add-ons** (recommended) | [Get it from the store](https://microsoftedge.microsoft.com/addons/detail/nsfw-safe-history/ajhlgoaigfcfjlhmkghchilnponmdfoa). Updates are automatic. |
 | **GitHub Release** (any Chromium browser) | Download `nsfw-safe-history-*.zip` from the [latest release](https://github.com/artechio/NSFW-Safe-History/releases/latest) and unzip it. Open `edge://extensions` or `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick the folder that contains `manifest.json`. |
+| **Firefox** (desktop, to try it) | Download `nsfw-safe-history-firefox-*.zip` from the [latest release](https://github.com/artechio/NSFW-Safe-History/releases/latest). Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and pick the ZIP. It stays until Firefox restarts. |
 
 ## Features
 
@@ -169,8 +170,10 @@ Load the `dist/` folder as an unpacked extension.
 | --- | --- |
 | `npm run test:e2e` | Make a test build (`dist-e2e/`) and load it in headless Chromium and check blur, reveal, captcha, disguise, history and panic on test pages (needs Playwright's Chromium: `npx playwright install chromium`) |
 | `npm run dev` / `npm run dev:ui` | Watch builds for the core scripts and the popup/options UI |
+| `npm run build:firefox` | Copy `dist/` to `dist-firefox/` with the Firefox manifest (run `npm run build` first) |
+| `npm run i18n:check` | Check that every interface text is translated in `ext-ui/src/locales/` |
 | `npm run update-blocklist` | Refresh `assets/blocklist.txt` from the Steven Black list (a much smaller download is refused) |
-| `npm run release` | Refresh the bundled list, build, check `dist/` has no test-only code, and zip it as `nsfw-safe-history-<version>.zip` (`-- --keep-list` skips the refresh, `-- --check` only checks) |
+| `npm run release` | Refresh the bundled list, build, check `dist/` has no test-only code, and zip it as `nsfw-safe-history-<version>.zip`, with `nsfw-safe-history-firefox-<version>.zip` and a source ZIP for store review (`-- --keep-list` skips the refresh, `-- --check` only checks) |
 | `npm run download-model` | Refresh the bundled MobileNet weights in `assets/model/` |
 | `npm run generate-icons` | Rebuild the toolbar and light/dark icon sets from `assets/icon.svg` |
 
@@ -179,11 +182,15 @@ Load the `dist/` folder as an unpacked extension.
 ```
 src/background.js     service worker: history, blocklist, badge, shortcuts, menus, panic, messaging
 src/contentScript.js  finds media on the page and applies blur
-src/offscreen.js      runs the nsfwjs model
+src/offscreen.js      runs the nsfwjs model (Chromium; Firefox runs it in the background page)
+_locales/             store name, description, shortcut and menu texts per language
+ext-ui/src/locales/   interface translations, keyed by the English text
 src/lib/              pure helpers (domains, settings, stats, backup, LRU); unit-tested in test/
 e2e/                  Playwright end-to-end tests (against the dist-e2e/ test build)
 ext-ui/               popup and settings pages (Vite, React, Tailwind, shadcn/ui)
 ```
+
+**Translations:** wrap interface text in `t("…")`, or `tn(count, "{count} tab", "{count} tabs")` for counts, then add it to each file in `ext-ui/src/locales/`. `npm run i18n:check` (and `npm test`) lists what's missing.
 
 Every push to `main` builds the extension and publishes a GitHub Release with the ZIP and the matching [CHANGELOG](CHANGELOG.md) notes.
 

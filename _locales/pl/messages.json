@@ -1,0 +1,32 @@
+{
+  "extDescription": {
+    "message": "Usuwa strony dla dorosłych z historii przeglądania podczas wizyty i rozmywa obrazy NSFW na urządzeniu — bez wysyłania"
+  },
+  "cmdToggleBlur": {
+    "message": "Włącz lub wyłącz rozmywanie multimediów"
+  },
+  "cmdToggleSiteFilter": {
+    "message": "Filtruj bieżącą stronę lub przestań ją filtrować"
+  },
+  "cmdCleanToday": {
+    "message": "Usuń dzisiejsze pasujące wizyty"
+  },
+  "cmdPanic": {
+    "message": "Panika: zamknij filtrowane karty i wyczyść ostatnią historię"
+  },
+  "cmdToggleSiteBlur": {
+    "message": "Włącz lub wyłącz rozmywanie dla bieżącej strony"
+  },
+  "menuToggleSiteFilter": {
+    "message": "Filtruj tę stronę lub przestań ją filtrować"
+  },
+  "menuToggleSiteBlur": {
+    "message": "Włącz lub wyłącz rozmywanie dla tej strony"
+  },
+  "menuPanic": {
+    "message": "Panika: zamknij filtrowane karty"
+  },
+  "menuBlurThis": {
+    "message": "Rozmyj to"
+  }
+}

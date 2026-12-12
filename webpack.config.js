@@ -9,6 +9,7 @@ module.exports = (env = {}) => {
   const outDir = e2e ? 'dist-e2e' : 'dist';
   const patterns = [
     { from: 'manifest.json', to: 'manifest.json' },
+    { from: '_locales', to: '_locales' },
     { from: 'offscreen.html', to: 'offscreen.html' },
     { from: 'safe.html', to: 'safe.html' },
     { from: 'content.css', to: 'content.css' },
