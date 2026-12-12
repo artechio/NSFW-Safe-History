@@ -1,0 +1,32 @@
+{
+  "extDescription": {
+    "message": "Clear adult sites from browsing history on visit and blur NSFW images on-device — no upload"
+  },
+  "cmdToggleBlur": {
+    "message": "Turn media blur on or off"
+  },
+  "cmdToggleSiteFilter": {
+    "message": "Filter or stop filtering the current site"
+  },
+  "cmdCleanToday": {
+    "message": "Remove today's matching visits"
+  },
+  "cmdPanic": {
+    "message": "Panic: close filtered tabs and clean recent history"
+  },
+  "cmdToggleSiteBlur": {
+    "message": "Turn blur on or off for the current site"
+  },
+  "menuToggleSiteFilter": {
+    "message": "Filter or stop filtering this site"
+  },
+  "menuToggleSiteBlur": {
+    "message": "Turn blur on or off for this site"
+  },
+  "menuPanic": {
+    "message": "Panic: close filtered tabs"
+  },
+  "menuBlurThis": {
+    "message": "Blur this"
+  }
+}

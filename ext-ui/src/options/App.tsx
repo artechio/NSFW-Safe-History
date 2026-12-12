@@ -51,6 +51,7 @@ import {
   isMobileBrowser,
   onSettingsChanged,
   requestPermission,
+  requestHostAccess,
   updateBlocklist,
   updateSettings,
   type BlocklistStatus,
@@ -58,6 +59,38 @@ import {
   type LockState,
   type Shortcut,
 } from "@/lib/extension"
+import { languageTag, marker, t, tn } from "@/lib/i18n"
+
+// Errors the service worker sends back as English text; listed so the catalog check knows
+// them, and shown through t().
+const BACKEND_MESSAGES = [
+  marker("This is a web page, not a domain list. Use the raw file link."),
+  marker("No domains found. Use a plain list or hosts file."),
+  marker("The list is too large"),
+  marker("The list was empty"),
+  marker("Ignored: the new list was less than half the size of the last one"),
+  marker("Timed out"),
+  marker("Download failed"),
+  marker("Use an https link"),
+  marker("Too many tries. Wait 30 seconds."),
+  marker("Wrong recovery code"),
+  marker("Wrong passcode"),
+  marker("Unlock first"),
+  marker("This browser can’t run the on-device model"),
+  marker("The model gave no answer"),
+  marker("No site to filter"),
+  marker("Use at least 4 characters"),
+  marker("Backup file is not valid JSON"),
+  marker("Not an NSFW Safe History backup"),
+]
+void BACKEND_MESSAGES
+
+// A message from the service worker, in the interface language.
+function translateError(message: string) {
+  const status = /^The server answered (\d+)$/.exec(message)
+  if (status) return t("The server answered {status}", { status: status[1] })
+  return t(message)
+}
 
 type ListKey =
   | "customDomains"
@@ -89,16 +122,16 @@ function lines(value: string) {
 
 function formatLastUpdated(timestamp: number) {
   const date = new Date(timestamp)
-  const datePart = date.toLocaleDateString(undefined, {
+  const datePart = date.toLocaleDateString(languageTag, {
     month: "short",
     day: "numeric",
     year: "numeric",
   })
-  const timePart = date.toLocaleTimeString(undefined, {
+  const timePart = date.toLocaleTimeString(languageTag, {
     hour: "numeric",
     minute: "2-digit",
   })
-  return `Last updated: ${datePart} at ${timePart}`
+  return t("Last updated: {date} at {time}", { date: datePart, time: timePart })
 }
 
 export function OptionsApp() {
@@ -132,6 +165,9 @@ export function OptionsApp() {
   const [incognitoAllowed, setIncognitoAllowed] = useState<boolean | null>(null)
   const [aiBlur, setAiBlur] = useState(true)
   const [pageScripts, setPageScripts] = useState(true)
+  const [siteDataCache, setSiteDataCache] = useState(true)
+  const [firefox, setFirefox] = useState(false)
+  const [hostAccess, setHostAccess] = useState(true)
   const [listStatus, setListStatus] = useState<BlocklistStatus | null>(null)
   const [disguiseTitle, setDisguiseTitle] = useState("")
   const [shortcuts, setShortcuts] = useState<Shortcut[]>([])
@@ -167,7 +203,7 @@ export function OptionsApp() {
   function wasLocked(response: { locked?: boolean } | null | undefined) {
     if (!response?.locked) return false
     setLock((current) => ({ enabled: true, until: 0, ...current, locked: true }))
-    toast.error("Settings locked again. Enter your passcode to keep editing.")
+    toast.error(t("Settings locked again. Enter your passcode to keep editing."))
     return true
   }
 
@@ -179,12 +215,16 @@ export function OptionsApp() {
       setLock(state)
       setPasscodeInput("")
       setUseRecovery(false)
-      if (state.recovered) toast.success("Passcode removed. Set a new one below if you like.")
+      if (state.recovered) toast.success(t("Passcode removed. Set a new one below if you like."))
       // Whatever was typed before the lock came back is kept, ready to save.
       const latest = await getSettings()
       if (!latest.error) mergeLatest(latest)
     } catch (error) {
-      toast.error(error instanceof Error && error.message ? error.message : "Could not unlock")
+      toast.error(
+        error instanceof Error && error.message
+          ? translateError(error.message)
+          : t("Could not unlock"),
+      )
     } finally {
       setUnlocking(false)
     }
@@ -193,7 +233,7 @@ export function OptionsApp() {
   async function onSetPasscode(remove = false) {
     const value = remove ? "" : newPasscode
     if (!remove && value.length < 4) {
-      toast.error("Use at least 4 characters")
+      toast.error(t("Use at least 4 characters"))
       return
     }
     try {
@@ -202,10 +242,12 @@ export function OptionsApp() {
       setLock(state)
       setNewPasscode("")
       setRecoveryCode(state.recoveryCode || "")
-      toast.success(remove ? "Passcode removed" : "Passcode saved")
+      toast.success(remove ? t("Passcode removed") : t("Passcode saved"))
     } catch (error) {
       toast.error(
-        error instanceof Error && error.message ? error.message : "Could not save passcode",
+        error instanceof Error && error.message
+          ? translateError(error.message)
+          : t("Could not save passcode"),
       )
     }
   }
@@ -218,7 +260,7 @@ export function OptionsApp() {
       setPreview(response)
       setShowExamples(false)
     } catch {
-      toast.error("Could not look through your searches")
+      toast.error(t("Could not look through your searches"))
     } finally {
       setPreviewing(false)
     }
@@ -232,11 +274,11 @@ export function OptionsApp() {
       setPreview(null)
       toast.success(
         response.deleted
-          ? `Removed ${new Intl.NumberFormat().format(response.deleted)} ${response.deleted === 1 ? "search" : "searches"}`
-          : "Nothing to remove",
+          ? tn(response.deleted, "Removed {count} search", "Removed {count} searches")
+          : t("Nothing to remove"),
       )
     } catch {
-      toast.error("Could not remove those searches")
+      toast.error(t("Could not remove those searches"))
     } finally {
       setCleaningSearches(false)
     }
@@ -251,7 +293,7 @@ export function OptionsApp() {
       for (const url of urls) {
         const response = await testBlocklistUrl(url).catch(() => ({
           ok: false,
-          error: "Could not test this link",
+          error: marker("Could not test this link"),
           count: undefined,
         }))
         results[url] = response.ok ? { count: response.count } : { error: response.error }
@@ -275,7 +317,7 @@ export function OptionsApp() {
   useEffect(() => {
     getSettings()
       .then(applySettings)
-      .catch(() => toast.error("Could not load settings"))
+      .catch(() => toast.error(t("Could not load settings")))
       .finally(() => setLoading(false))
     refreshLock()
     getShortcuts()
@@ -287,6 +329,9 @@ export function OptionsApp() {
         setIncognitoAllowed(caps.incognitoAllowed)
         setAiBlur(caps.aiBlur !== false)
         setPageScripts(caps.pageScripts !== false)
+        setSiteDataCache(caps.siteDataCache !== false)
+        setFirefox(caps.browser === "firefox")
+        setHostAccess(caps.hostAccess !== false)
       })
       .catch(() => {})
     getBlocklistStatus()
@@ -362,7 +407,7 @@ export function OptionsApp() {
     if (wantsPermission) {
       const granted = await requestPermission(permission)
       if (!granted) {
-        toast.error("Permission not granted, so this stays off")
+        toast.error(t("Permission not granted, so this stays off"))
         return
       }
     }
@@ -388,7 +433,7 @@ export function OptionsApp() {
       // A shorter lock time applies to the unlock already running.
       if ("lockMinutes" in patch) await refreshLock()
     } catch {
-      toast.error("Could not save setting")
+      toast.error(t("Could not save setting"))
       const latest = await getSettings().catch(() => null)
       if (latest && !latest.error) applySettings(latest)
     }
@@ -421,14 +466,22 @@ export function OptionsApp() {
       if (dropped > 0)
         toast.warning(
           typed > 200
-            ? `Settings saved, but only the first 200 words are kept; ${dropped} ${dropped === 1 ? "was" : "were"} left out.`
-            : `Settings saved, but ${dropped} ${dropped === 1 ? "word was" : "words were"} left out: too short (under 3 letters, or 2 in Chinese, Japanese, Korean or Thai), too long, or a repeat.`,
+            ? tn(
+                dropped,
+                "Settings saved, but only the first 200 words are kept; {count} was left out.",
+                "Settings saved, but only the first 200 words are kept; {count} were left out.",
+              )
+            : tn(
+                dropped,
+                "Settings saved, but {count} word was left out: too short (under 3 letters, or 2 in Chinese, Japanese, Korean or Thai), too long, or a repeat.",
+                "Settings saved, but {count} words were left out: too short (under 3 letters, or 2 in Chinese, Japanese, Korean or Thai), too long, or a repeat.",
+              ),
         )
-      else toast.success("Settings saved")
+      else toast.success(t("Settings saved"))
       // New list sources are downloaded straight away; show how they did.
       if (patch.extraBlocklists) void onUpdateBlocklist()
     } catch {
-      toast.error("Could not save settings")
+      toast.error(t("Could not save settings"))
     } finally {
       setSaving(false)
     }
@@ -444,19 +497,37 @@ export function OptionsApp() {
       const failed = response.status
         ? Object.values(response.status.extras).filter((entry) => entry.error).length
         : 0
-      if (response.status?.main.error)
+      if (response.status?.main.error) {
+        const error = translateError(response.status.main.error)
         toast.warning(
-          `Main list not updated (${response.status.main.error}). Using the last good copy${failed ? `; ${failed} more ${failed === 1 ? "source" : "sources"} failed` : ""}.`,
+          failed
+            ? tn(
+                failed,
+                "Main list not updated ({error}). Using the last good copy; {count} more source failed.",
+                "Main list not updated ({error}). Using the last good copy; {count} more sources failed.",
+                { error },
+              )
+            : t("Main list not updated ({error}). Using the last good copy.", { error }),
         )
-      else if (failed)
+      } else if (failed)
         toast.warning(
-          `List updated (${response.count} domains), but ${failed} ${failed === 1 ? "source" : "sources"} failed`,
+          tn(
+            failed,
+            "List updated ({domains} domains), but {count} source failed",
+            "List updated ({domains} domains), but {count} sources failed",
+            { domains: new Intl.NumberFormat(languageTag).format(response.count ?? 0) },
+          ),
         )
-      else toast.success(`Adult-site list updated (${response.count} domains)`)
+      else
+        toast.success(
+          t("Adult-site list updated ({count} domains)", {
+            count: new Intl.NumberFormat(languageTag).format(response.count ?? 0),
+          }),
+        )
       const next = await getSettings()
       if (!next.error) mergeLatest(next)
     } catch {
-      toast.error("Could not update the adult-site list")
+      toast.error(t("Could not update the adult-site list"))
     } finally {
       setUpdatingList(false)
     }
@@ -476,9 +547,9 @@ export function OptionsApp() {
       link.download = `nsfw-safe-history-settings-${new Date().toISOString().slice(0, 10)}.json`
       link.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
-      toast.success("Settings exported")
+      toast.success(t("Settings exported"))
     } catch {
-      toast.error("Could not export settings")
+      toast.error(t("Could not export settings"))
     }
   }
 
@@ -488,15 +559,15 @@ export function OptionsApp() {
       const response = await importSettings(await file.text())
       if (wasLocked(response)) return
       if (!response?.ok || !response.settings) {
-        throw new Error(response?.error || "import failed")
+        throw new Error(response?.error || "")
       }
       applySettings(response.settings)
-      toast.success("Settings imported")
+      toast.success(t("Settings imported"))
     } catch (error) {
       toast.error(
         error instanceof Error && error.message
-          ? `Could not import settings: ${error.message}`
-          : "Could not import settings",
+          ? t("Could not import settings: {error}", { error: translateError(error.message) })
+          : t("Could not import settings"),
       )
     } finally {
       if (fileInput.current) fileInput.current.value = ""
@@ -518,12 +589,16 @@ export function OptionsApp() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <HugeiconsIcon icon={LockIcon} className="size-4" />
-              Settings are locked
+              {t("Settings are locked")}
             </CardTitle>
             <CardDescription>
               {useRecovery
-                ? "Enter the recovery code you saved when you set the passcode. It removes the passcode; your settings stay as they are."
-                : "Enter your passcode to change settings. Cleaning history and Panic still work while locked."}
+                ? t(
+                    "Enter the recovery code you saved when you set the passcode. It removes the passcode; your settings stay as they are.",
+                  )
+                : t(
+                    "Enter your passcode to change settings. Cleaning history and Panic still work while locked.",
+                  )}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -538,14 +613,14 @@ export function OptionsApp() {
                 type={useRecovery ? "text" : "password"}
                 autoFocus
                 autoComplete={useRecovery ? "off" : "current-password"}
-                aria-label={useRecovery ? "Recovery code" : "Passcode"}
+                aria-label={useRecovery ? t("Recovery code") : t("Passcode")}
                 placeholder={useRecovery ? "XXXX-XXXX-XXXX" : undefined}
                 spellCheck={false}
                 value={passcodeInput}
                 onChange={(event) => setPasscodeInput(event.target.value)}
               />
               <Button type="submit" disabled={unlocking || !passcodeInput}>
-                Unlock
+                {t("Unlock")}
               </Button>
             </form>
           </CardContent>
@@ -559,8 +634,8 @@ export function OptionsApp() {
               }}
             >
               {useRecovery
-                ? "Use the passcode instead"
-                : "Forgot the passcode? Use the recovery code"}
+                ? t("Use the passcode instead")
+                : t("Forgot the passcode? Use the recovery code")}
             </button>
           </CardFooter>
         </Card>
@@ -583,7 +658,7 @@ export function OptionsApp() {
             <div className="flex min-w-0 flex-col gap-0.5">
               <h1 className="text-lg font-semibold tracking-tight">NSFW Safe History</h1>
               <p className="text-muted-foreground text-xs leading-snug">
-                Control which sites appear in your history and when to blur adult content.
+                {t("Control which sites appear in your history and when to blur adult content.")}
               </p>
             </div>
           </div>
@@ -598,34 +673,61 @@ export function OptionsApp() {
         {pageScripts ? null : (
           <Card size="sm" className="gap-3 py-3">
             <CardHeader>
-              <CardTitle>Blur and tab disguise can’t run here</CardTitle>
+              <CardTitle>{t("Blur and tab disguise can’t run here")}</CardTitle>
               <CardDescription>
-                This browser doesn’t let extensions add scripts to pages, so media blur and tab
-                disguise do nothing. History cleanup, Panic and everything else still work.
+                {t(
+                  "This browser doesn’t let extensions add scripts to pages, so media blur and tab disguise do nothing. History cleanup, Panic and everything else still work.",
+                )}
               </CardDescription>
             </CardHeader>
           </Card>
         )}
 
-        {incognitoAllowed === false ? (
+        {!hostAccess ? (
           <Card size="sm" className="gap-3 py-3">
             <CardHeader>
-              <CardTitle>Not active in private windows</CardTitle>
+              <CardTitle>{t("Allow access to websites")}</CardTitle>
               <CardDescription>
-                Browsers keep extensions out of InPrivate and Incognito windows unless you allow
-                them. Private windows don’t save history anyway, but blur and panic won’t work
-                there. To allow it, open the extension’s details and turn on “Allow in InPrivate”
-                (or “Allow in Incognito”).
+                {t(
+                  "The extension needs access to all websites to blur images and tell filtered tabs apart. Nothing is sent anywhere.",
+                )}
               </CardDescription>
             </CardHeader>
             <CardFooter>
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  if (await requestHostAccess()) setHostAccess(true)
+                }}
+              >
+                {t("Allow access")}
+              </Button>
+            </CardFooter>
+          </Card>
+        ) : null}
+
+        {incognitoAllowed === false ? (
+          <Card size="sm" className="gap-3 py-3">
+            <CardHeader>
+              <CardTitle>{t("Not active in private windows")}</CardTitle>
+              <CardDescription>
+                {firefox
+                  ? t(
+                      "Firefox keeps add-ons out of private windows unless you allow them. Private windows don’t save history anyway, but blur and panic won’t work there. To allow it, open about:addons, choose this add-on and set “Run in Private Windows” to Allow.",
+                    )
+                  : t(
+                      "Browsers keep extensions out of InPrivate and Incognito windows unless you allow them. Private windows don’t save history anyway, but blur and panic won’t work there. To allow it, open the extension’s details and turn on “Allow in InPrivate” (or “Allow in Incognito”).",
+                    )}
+              </CardDescription>
+            </CardHeader>
+            <CardFooter className={firefox ? "hidden" : undefined}>
               <Button
                 variant="outline"
                 onClick={() =>
                   chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` })
                 }
               >
-                Open extension details
+                {t("Open extension details")}
               </Button>
             </CardFooter>
           </Card>
@@ -633,15 +735,15 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>General</CardTitle>
+            <CardTitle>{t("General")}</CardTitle>
           </CardHeader>
           <CardContent>
             <FieldGroup>
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="enabled">Enable extension</FieldLabel>
+                  <FieldLabel htmlFor="enabled">{t("Enable extension")}</FieldLabel>
                   <FieldDescription>
-                    Turn off to pause automatic history removal and media blurring.
+                    {t("Turn off to pause automatic history removal and media blurring.")}
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -657,11 +759,12 @@ export function OptionsApp() {
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
                   <FieldLabel htmlFor="autoDeleteHistory">
-                    Automatically remove matching visits
+                    {t("Automatically remove matching visits")}
                   </FieldLabel>
                   <FieldDescription>
-                    Remove visits to sites on the adult-site list and sites you add. Other visits
-                    stay in your history.
+                    {t(
+                      "Remove visits to sites on the adult-site list and sites you add. Other visits stay in your history.",
+                    )}
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -682,16 +785,18 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>Privacy</CardTitle>
-            <CardDescription>Extra ways to keep filtered sites out of sight.</CardDescription>
+            <CardTitle>{t("Privacy")}</CardTitle>
+            <CardDescription>
+              {t("Extra ways to keep filtered sites out of sight.")}
+            </CardDescription>
           </CardHeader>
           <CardContent>
             <FieldGroup>
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="disguiseTabs">Disguise filtered tabs</FieldLabel>
+                  <FieldLabel htmlFor="disguiseTabs">{t("Disguise filtered tabs")}</FieldLabel>
                   <FieldDescription>
-                    Filtered sites show as “New Tab” with a blank icon in the tab strip.
+                    {t("Filtered sites show as “New Tab” with a blank icon in the tab strip.")}
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -706,11 +811,13 @@ export function OptionsApp() {
 
               {settings.disguiseTabs ? (
                 <Field>
-                  <FieldLabel htmlFor="disguiseTitle">Disguised tab title and icon</FieldLabel>
+                  <FieldLabel htmlFor="disguiseTitle">
+                    {t("Disguised tab title and icon")}
+                  </FieldLabel>
                   <Input
                     id="disguiseTitle"
                     maxLength={60}
-                    placeholder="New tab"
+                    placeholder={t("New tab")}
                     value={disguiseTitle}
                     onChange={(event) => setDisguiseTitle(event.target.value)}
                     onBlur={() => {
@@ -735,27 +842,28 @@ export function OptionsApp() {
                     className="grid w-full grid-cols-3"
                   >
                     <ToggleGroupItem value="blank" className="w-full">
-                      Blank
+                      {t("Blank")}
                     </ToggleGroupItem>
                     <ToggleGroupItem value="document" className="w-full">
-                      Document
+                      {t("Document")}
                     </ToggleGroupItem>
                     <ToggleGroupItem value="search" className="w-full">
-                      Search
+                      {t("Search")}
                     </ToggleGroupItem>
                   </ToggleGroup>
                   <FieldDescription>
-                    Leave the title empty to use the browser’s own “New tab”. Avoid the name of a
-                    site you don’t use, which would stand out more.
+                    {t(
+                      "Leave the title empty to use the browser’s own “New tab”. Avoid the name of a site you don’t use, which would stand out more.",
+                    )}
                   </FieldDescription>
                 </Field>
               ) : null}
 
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="showBadge">Mark filtered tabs on the icon</FieldLabel>
+                  <FieldLabel htmlFor="showBadge">{t("Mark filtered tabs on the icon")}</FieldLabel>
                   <FieldDescription>
-                    Shows a small dot on the toolbar icon while a filtered site is open.
+                    {t("Shows a small dot on the toolbar icon while a filtered site is open.")}
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -770,9 +878,11 @@ export function OptionsApp() {
 
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="showStats">Show cleanup counts in the popup</FieldLabel>
+                  <FieldLabel htmlFor="showStats">
+                    {t("Show cleanup counts in the popup")}
+                  </FieldLabel>
                   <FieldDescription>
-                    Turn off if you’d rather nobody sees how many visits were removed.
+                    {t("Turn off if you’d rather nobody sees how many visits were removed.")}
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -787,10 +897,13 @@ export function OptionsApp() {
 
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="showContextMenu">Show the right-click menu</FieldLabel>
+                  <FieldLabel htmlFor="showContextMenu">
+                    {t("Show the right-click menu")}
+                  </FieldLabel>
                   <FieldDescription>
-                    Adds this extension’s entries to the menu on every page. Turn off on a shared
-                    computer.
+                    {t(
+                      "Adds this extension’s entries to the menu on every page. Turn off on a shared computer.",
+                    )}
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -808,10 +921,11 @@ export function OptionsApp() {
 
               <Field>
                 <FieldContent>
-                  <FieldLabel>When a filtered tab closes, also clear</FieldLabel>
+                  <FieldLabel>{t("When a filtered tab closes, also clear")}</FieldLabel>
                   <FieldDescription>
-                    “Cache” removes saved images and pages. “Everything” also signs you out of that
-                    site. Asks for the “browsing data” permission.
+                    {t(
+                      "“Cache” removes saved images and pages. “Everything” also signs you out of that site. Asks for the “browsing data” permission.",
+                    )}
                   </FieldDescription>
                 </FieldContent>
                 <ToggleGroup
@@ -825,26 +939,29 @@ export function OptionsApp() {
                     const mode = value as ExtensionSettings["siteDataOnClose"]
                     toggleWithPermission("browsingData", { siteDataOnClose: mode }, mode !== "off")
                   }}
-                  className="grid w-full grid-cols-3"
+                  className={siteDataCache ? "grid w-full grid-cols-3" : "grid w-full grid-cols-2"}
                 >
                   <ToggleGroupItem value="off" className="w-full">
-                    Nothing
+                    {t("Nothing")}
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="cache" className="w-full">
-                    Cache
-                  </ToggleGroupItem>
+                  {siteDataCache ? (
+                    <ToggleGroupItem value="cache" className="w-full">
+                      {t("Cache")}
+                    </ToggleGroupItem>
+                  ) : null}
                   <ToggleGroupItem value="all" className="w-full">
-                    Everything
+                    {t("Everything")}
                   </ToggleGroupItem>
                 </ToggleGroup>
               </Field>
 
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="cleanDownloads">Clean the downloads list</FieldLabel>
+                  <FieldLabel htmlFor="cleanDownloads">{t("Clean the downloads list")}</FieldLabel>
                   <FieldDescription>
-                    Removes downloads from filtered sites from the browser’s download list. Files
-                    stay on disk. Asks for the “downloads” permission.
+                    {t(
+                      "Removes downloads from filtered sites from the browser’s download list. Files stay on disk. Asks for the “downloads” permission.",
+                    )}
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -862,10 +979,11 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>Blur adult images and videos</CardTitle>
+            <CardTitle>{t("Blur adult images and videos")}</CardTitle>
             <CardDescription>
-              Images and videos on listed adult sites are blurred immediately. Other sites are
-              checked on your device. Includes media ads.
+              {t(
+                "Images and videos on listed adult sites are blurred immediately. Other sites are checked on your device. Includes media ads.",
+              )}
             </CardDescription>
             <CardAction>
               <Switch
@@ -884,12 +1002,15 @@ export function OptionsApp() {
             >
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="blurUntilChecked">Blur until checked</FieldLabel>
+                  <FieldLabel htmlFor="blurUntilChecked">{t("Blur until checked")}</FieldLabel>
                   <FieldDescription>
-                    On other sites, keep images and videos blurred until the model says they’re
-                    fine, so nothing flashes on screen first. Pages look blurry for a moment while
-                    they load.
-                    {aiBlur ? "" : " Needs the on-device model, which this browser can’t run."}
+                    {aiBlur
+                      ? t(
+                          "On other sites, keep images and videos blurred until the model says they’re fine, so nothing flashes on screen first. Pages look blurry for a moment while they load.",
+                        )
+                      : t(
+                          "On other sites, keep images and videos blurred until the model says they’re fine, so nothing flashes on screen first. Pages look blurry for a moment while they load. Needs the on-device model, which this browser can’t run.",
+                        )}
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -907,7 +1028,7 @@ export function OptionsApp() {
               </Field>
 
               <Field>
-                <FieldLabel htmlFor="blurIntensity">Blur strength (px)</FieldLabel>
+                <FieldLabel htmlFor="blurIntensity">{t("Blur strength (px)")}</FieldLabel>
                 <Input
                   id="blurIntensity"
                   type="number"
@@ -923,11 +1044,11 @@ export function OptionsApp() {
                     })
                   }
                 />
-                <FieldDescription>Higher values create a stronger blur.</FieldDescription>
+                <FieldDescription>{t("Higher values create a stronger blur.")}</FieldDescription>
               </Field>
 
               <Field>
-                <FieldLabel htmlFor="nsfwThreshold">Detection threshold</FieldLabel>
+                <FieldLabel htmlFor="nsfwThreshold">{t("Detection threshold")}</FieldLabel>
                 <Input
                   id="nsfwThreshold"
                   type="number"
@@ -945,7 +1066,7 @@ export function OptionsApp() {
                   }
                 />
                 <FieldDescription>
-                  Higher values need more confidence before blurring. Range: 0.50–0.95.
+                  {t("Higher values need more confidence before blurring. Range: 0.50–0.95.")}
                 </FieldDescription>
               </Field>
             </FieldGroup>
@@ -954,10 +1075,11 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>Additional sites to filter</CardTitle>
+            <CardTitle>{t("Additional sites to filter")}</CardTitle>
             <CardDescription>
-              Apply filtering even if these sites aren’t on the adult-site list. Enter one domain
-              per line.
+              {t(
+                "Apply filtering even if these sites aren’t on the adult-site list. Enter one domain per line.",
+              )}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -976,9 +1098,9 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>Exceptions to the adult-site list</CardTitle>
+            <CardTitle>{t("Exceptions to the adult-site list")}</CardTitle>
             <CardDescription>
-              Skip filtering for these adult-list sites. Enter one hostname per line.
+              {t("Skip filtering for these adult-list sites. Enter one hostname per line.")}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -997,10 +1119,11 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>Don’t blur on these sites</CardTitle>
+            <CardTitle>{t("Don’t blur on these sites")}</CardTitle>
             <CardDescription>
-              Media on these sites is never blurred. History filtering still applies. Enter one
-              hostname per line.
+              {t(
+                "Media on these sites is never blurred. History filtering still applies. Enter one hostname per line.",
+              )}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -1019,10 +1142,11 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>Blur all media on these sites</CardTitle>
+            <CardTitle>{t("Blur all media on these sites")}</CardTitle>
             <CardDescription>
-              Every image and video on these sites starts blurred, as on filtered sites. History
-              isn’t affected. Enter one hostname per line.
+              {t(
+                "Every image and video on these sites starts blurred, as on filtered sites. History isn’t affected. Enter one hostname per line.",
+              )}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -1041,17 +1165,20 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>Adult-site list</CardTitle>
+            <CardTitle>{t("Adult-site list")}</CardTitle>
             <CardDescription>
               {settings.lastBlocklistUpdate
                 ? formatLastUpdated(settings.lastBlocklistUpdate)
-                : "Updates weekly."}
-              {listStatus?.main.error ? ` Last try failed: ${listStatus.main.error}.` : ""}
+                : t("Updates weekly.")}
+              {listStatus?.main.error
+                ? " " +
+                  t("Last try failed: {error}.", { error: translateError(listStatus.main.error) })
+                : ""}
             </CardDescription>
           </CardHeader>
           <CardContent>
             <Field>
-              <FieldLabel htmlFor="extraBlocklists">More list sources</FieldLabel>
+              <FieldLabel htmlFor="extraBlocklists">{t("More list sources")}</FieldLabel>
               <Textarea
                 id="extraBlocklists"
                 value={extraBlocklists}
@@ -1065,9 +1192,9 @@ export function OptionsApp() {
                 placeholder="https://example.com/domains.txt"
               />
               <FieldDescription>
-                Optional. Up to 5 https links to plain-text domain lists (one domain per line, or
-                hosts-file format). They’re downloaded when you save, and with the main list after
-                that.
+                {t(
+                  "Optional. Up to 5 https links to plain-text domain lists (one domain per line, or hosts-file format). They’re downloaded when you save, and with the main list after that.",
+                )}
               </FieldDescription>
               <Button
                 variant="outline"
@@ -1076,20 +1203,20 @@ export function OptionsApp() {
                 disabled={testingLists || !lines(extraBlocklists).length}
                 onClick={onTestLists}
               >
-                {testingLists ? "Testing…" : "Test these links"}
+                {testingLists ? t("Testing…") : t("Test these links")}
               </Button>
               {Object.keys(listTests).length ? (
-                <ul className="flex flex-col gap-1" aria-label="Link test results">
+                <ul className="flex flex-col gap-1" aria-label={t("Link test results")}>
                   {Object.entries(listTests).map(([url, entry]) => (
                     <li key={url} className="flex flex-col text-[11px] leading-snug">
                       <span className="text-muted-foreground truncate" title={url}>
                         {url}
                       </span>
                       {entry.error ? (
-                        <span className="text-destructive">{entry.error}</span>
+                        <span className="text-destructive">{translateError(entry.error)}</span>
                       ) : (
                         <span>
-                          Works: {new Intl.NumberFormat().format(entry.count || 0)} domains
+                          {tn(entry.count || 0, "Works: {count} domain", "Works: {count} domains")}
                         </span>
                       )}
                     </li>
@@ -1097,7 +1224,7 @@ export function OptionsApp() {
                 </ul>
               ) : null}
               {listStatus && Object.keys(listStatus.extras).length ? (
-                <ul className="flex flex-col gap-1" aria-label="List sources">
+                <ul className="flex flex-col gap-1" aria-label={t("List sources")}>
                   {Object.entries(listStatus.extras).map(([url, entry]) => (
                     <li key={url} className="flex flex-col text-[11px] leading-snug">
                       <span className="text-muted-foreground truncate" title={url}>
@@ -1105,11 +1232,18 @@ export function OptionsApp() {
                       </span>
                       {entry.error ? (
                         <span className="text-destructive">
-                          {entry.error}
-                          {entry.kept ? ` Using the last good copy (${entry.kept} domains).` : ""}
+                          {translateError(entry.error)}
+                          {entry.kept
+                            ? " " +
+                              tn(
+                                entry.kept,
+                                "Using the last good copy ({count} domain).",
+                                "Using the last good copy ({count} domains).",
+                              )
+                            : ""}
                         </span>
                       ) : (
-                        <span>{new Intl.NumberFormat().format(entry.count || 0)} domains</span>
+                        <span>{tn(entry.count || 0, "{count} domain", "{count} domains")}</span>
                       )}
                     </li>
                   ))}
@@ -1128,7 +1262,7 @@ export function OptionsApp() {
               ) : (
                 <HugeiconsIcon icon={RefreshIcon} data-icon="inline-start" />
               )}
-              Update adult-site list
+              {t("Update adult-site list")}
             </Button>
           </CardFooter>
         </Card>
@@ -1136,8 +1270,8 @@ export function OptionsApp() {
         {mobile ? null : (
           <Card size="sm" className="gap-3 py-3">
             <CardHeader>
-              <CardTitle>Keyboard shortcuts</CardTitle>
-              <CardDescription>Work from any tab without opening the popup.</CardDescription>
+              <CardTitle>{t("Keyboard shortcuts")}</CardTitle>
+              <CardDescription>{t("Work from any tab without opening the popup.")}</CardDescription>
             </CardHeader>
             <CardContent>
               <ul className="flex flex-col gap-2">
@@ -1148,7 +1282,7 @@ export function OptionsApp() {
                   >
                     <span>{shortcut.description}</span>
                     <kbd className="bg-muted text-muted-foreground shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px]">
-                      {shortcut.shortcut || "Not set"}
+                      {shortcut.shortcut || t("Not set")}
                     </kbd>
                   </li>
                 ))}
@@ -1160,7 +1294,7 @@ export function OptionsApp() {
                 onClick={() => chrome.tabs.create({ url: "chrome://extensions/shortcuts" })}
               >
                 <HugeiconsIcon icon={KeyboardIcon} data-icon="inline-start" />
-                Change shortcuts
+                {t("Change shortcuts")}
               </Button>
             </CardFooter>
           </Card>
@@ -1168,14 +1302,14 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>Search cleanup</CardTitle>
+            <CardTitle>{t("Search cleanup")}</CardTitle>
             <CardDescription>
-              Remove searches for filtered sites from your history, too.
+              {t("Remove searches for filtered sites from your history, too.")}
             </CardDescription>
             <CardAction>
               <Switch
                 id="cleanSearches"
-                aria-label="Remove matching searches"
+                aria-label={t("Remove matching searches")}
                 checked={settings.cleanSearches}
                 onCheckedChange={(checked) =>
                   persistToggle({ cleanSearches: checked }, { ...settings, cleanSearches: checked })
@@ -1185,7 +1319,9 @@ export function OptionsApp() {
           </CardHeader>
           <CardContent>
             <Field>
-              <FieldLabel htmlFor="searchKeywords">Also remove searches containing</FieldLabel>
+              <FieldLabel htmlFor="searchKeywords">
+                {t("Also remove searches containing")}
+              </FieldLabel>
               <Textarea
                 id="searchKeywords"
                 value={searchKeywords}
@@ -1196,15 +1332,12 @@ export function OptionsApp() {
                 }}
                 rows={3}
                 spellCheck={false}
-                placeholder="one word or phrase per line"
+                placeholder={t("one word or phrase per line")}
               />
               <FieldDescription>
-                A search is removed when it names a filtered site or contains one of these words.
-                Words match whole, with the usual endings; end one with * to match any ending (porn*
-                finds pornstar). In Chinese, Japanese, Korean and Thai a word is found anywhere,
-                even inside a longer word. Works on Google, Bing, DuckDuckGo, Yahoo, Yandex, Ecosia,
-                Brave, Startpage, Baidu, Qwant, Kagi and Naver, and in YouTube and Reddit searches.
-                Words are stored only on this device.
+                {t(
+                  "A search is removed when it names a filtered site or contains one of these words. Words match whole, with the usual endings; end one with * to match any ending (porn* finds pornstar). In Chinese, Japanese, Korean and Thai a word is found anywhere, even inside a longer word. Works on Google, Bing, DuckDuckGo, Yahoo, Yandex, Ecosia, Brave, Startpage, Baidu, Qwant, Kagi and Naver, and in YouTube and Reddit searches. Words are stored only on this device.",
+                )}
               </FieldDescription>
               <Button
                 variant="outline"
@@ -1213,14 +1346,26 @@ export function OptionsApp() {
                 disabled={previewing}
                 onClick={onPreviewSearches}
               >
-                {previewing ? "Looking…" : "Preview what would be removed"}
+                {previewing ? t("Looking…") : t("Preview what would be removed")}
               </Button>
               {preview ? (
                 <div className="flex flex-col gap-1.5 text-[11px] leading-snug" aria-live="polite">
                   <span>
                     {preview.count
-                      ? `${new Intl.NumberFormat().format(preview.count)} ${preview.count === 1 ? "search" : "searches"} from the last ${preview.days} days ${preview.count === 1 ? "matches" : "match"}. ${settings.cleanSearches ? "New searches like these are removed as you search;" : "Turning this on removes new searches like these;"} older ones stay until you remove them.`
-                      : `Nothing from the last ${preview.days} days matches.`}
+                      ? settings.cleanSearches
+                        ? tn(
+                            preview.count,
+                            "{count} search from the last {days} days matches. New searches like these are removed as you search; older ones stay until you remove them.",
+                            "{count} searches from the last {days} days match. New searches like these are removed as you search; older ones stay until you remove them.",
+                            { days: preview.days },
+                          )
+                        : tn(
+                            preview.count,
+                            "{count} search from the last {days} days matches. Turning this on removes new searches like these; older ones stay until you remove them.",
+                            "{count} searches from the last {days} days match. Turning this on removes new searches like these; older ones stay until you remove them.",
+                            { days: preview.days },
+                          )
+                      : t("Nothing from the last {days} days matches.", { days: preview.days })}
                   </span>
                   {preview.count ? (
                     <div className="flex flex-wrap gap-2">
@@ -1230,7 +1375,7 @@ export function OptionsApp() {
                         disabled={cleaningSearches}
                         onClick={onCleanSearchesNow}
                       >
-                        {cleaningSearches ? "Removing…" : "Remove these now"}
+                        {cleaningSearches ? t("Removing…") : t("Remove these now")}
                       </Button>
                       {preview.queries.length ? (
                         <Button
@@ -1239,7 +1384,7 @@ export function OptionsApp() {
                           aria-expanded={showExamples}
                           onClick={() => setShowExamples((value) => !value)}
                         >
-                          {showExamples ? "Hide examples" : "Show examples"}
+                          {showExamples ? t("Hide examples") : t("Show examples")}
                         </Button>
                       ) : null}
                     </div>
@@ -1261,20 +1406,24 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>Panic button</CardTitle>
+            <CardTitle>{t("Panic button")}</CardTitle>
             <CardDescription>
-              What Panic does besides closing filtered tabs and cleaning the last 24 hours of
-              history.
+              {t(
+                "What Panic does besides closing filtered tabs and cleaning the last 24 hours of history.",
+              )}
             </CardDescription>
           </CardHeader>
           <CardContent>
             <FieldGroup>
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="panicSafeBuiltin">Use the built-in quiet page</FieldLabel>
+                  <FieldLabel htmlFor="panicSafeBuiltin">
+                    {t("Use the built-in quiet page")}
+                  </FieldLabel>
                   <FieldDescription>
-                    A plain page titled “New Tab” that shows the time. It needs no internet and
-                    leaves nothing in your history.
+                    {t(
+                      "A plain page titled “New Tab” that shows the time. It needs no internet and leaves nothing in your history.",
+                    )}
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -1290,14 +1439,14 @@ export function OptionsApp() {
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor="panicSafeUrl">Or open this page instead</FieldLabel>
+                <FieldLabel htmlFor="panicSafeUrl">{t("Or open this page instead")}</FieldLabel>
                 <Input
                   id="panicSafeUrl"
                   disabled={settings.panicSafeBuiltin}
                   type="url"
                   inputMode="url"
                   spellCheck={false}
-                  placeholder="https://news.example.com (blank: a new tab)"
+                  placeholder={t("https://news.example.com (blank: a new tab)")}
                   value={panicSafeUrl}
                   onChange={(event) => {
                     dirty.current.panicSafeUrl = true
@@ -1307,11 +1456,13 @@ export function OptionsApp() {
               </Field>
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="panicCloseFlagged">Close tabs with blurred media</FieldLabel>
+                  <FieldLabel htmlFor="panicCloseFlagged">
+                    {t("Close tabs with blurred media")}
+                  </FieldLabel>
                   <FieldDescription>
-                    Also close tabs where something was blurred, even on sites you don’t filter. The
-                    pages those tabs showed are remembered until then; turning this off forgets
-                    them.
+                    {t(
+                      "Also close tabs where something was blurred, even on sites you don’t filter. The pages those tabs showed are remembered until then; turning this off forgets them.",
+                    )}
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -1328,8 +1479,8 @@ export function OptionsApp() {
               </Field>
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="panicMute">Mute other tabs</FieldLabel>
-                  <FieldDescription>Silence any tab still playing sound.</FieldDescription>
+                  <FieldLabel htmlFor="panicMute">{t("Mute other tabs")}</FieldLabel>
+                  <FieldDescription>{t("Silence any tab still playing sound.")}</FieldDescription>
                 </FieldContent>
                 <Switch
                   id="panicMute"
@@ -1342,10 +1493,13 @@ export function OptionsApp() {
               </Field>
               <Field orientation="horizontal" className="justify-between gap-4">
                 <FieldContent className="min-w-0">
-                  <FieldLabel htmlFor="panicShowSafe">Always switch to the safe page</FieldLabel>
+                  <FieldLabel htmlFor="panicShowSafe">
+                    {t("Always switch to the safe page")}
+                  </FieldLabel>
                   <FieldDescription>
-                    Open the safe page above (or a new tab) in front, even when other tabs stay
-                    open.
+                    {t(
+                      "Open the safe page above (or a new tab) in front, even when other tabs stay open.",
+                    )}
                   </FieldDescription>
                 </FieldContent>
                 <Switch
@@ -1366,21 +1520,28 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>Passcode</CardTitle>
+            <CardTitle>{t("Passcode")}</CardTitle>
             <CardDescription>
               {lock?.enabled
-                ? `Settings are locked with a passcode. They stay unlocked for ${settings.lockMinutes} ${settings.lockMinutes === 1 ? "minute" : "minutes"} after you enter it.`
-                : "Lock settings so a quick look can’t turn filtering off. It keeps casual hands out; it isn’t strong security."}
+                ? tn(
+                    settings.lockMinutes,
+                    "Settings are locked with a passcode. They stay unlocked for {count} minute after you enter it.",
+                    "Settings are locked with a passcode. They stay unlocked for {count} minutes after you enter it.",
+                  )
+                : t(
+                    "Lock settings so a quick look can’t turn filtering off. It keeps casual hands out; it isn’t strong security.",
+                  )}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             {recoveryCode ? (
               <div className="bg-muted/50 flex flex-col gap-1.5 rounded-lg px-3 py-2" role="status">
-                <span className="text-xs font-medium">Your recovery code</span>
+                <span className="text-xs font-medium">{t("Your recovery code")}</span>
                 <code className="font-mono text-sm tracking-wider select-all">{recoveryCode}</code>
                 <span className="text-muted-foreground text-[11px] leading-snug">
-                  Write it down somewhere safe. If you forget the passcode, this code removes it.
-                  It’s shown only now.
+                  {t(
+                    "Write it down somewhere safe. If you forget the passcode, this code removes it. It’s shown only now.",
+                  )}
                 </span>
                 <div className="flex gap-2">
                   <Button
@@ -1389,14 +1550,14 @@ export function OptionsApp() {
                     onClick={() =>
                       navigator.clipboard
                         .writeText(recoveryCode)
-                        .then(() => toast.success("Copied"))
-                        .catch(() => toast.error("Could not copy"))
+                        .then(() => toast.success(t("Copied")))
+                        .catch(() => toast.error(t("Could not copy")))
                     }
                   >
-                    Copy
+                    {t("Copy")}
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => setRecoveryCode("")}>
-                    I’ve saved it
+                    {t("I’ve saved it")}
                   </Button>
                 </div>
               </div>
@@ -1411,19 +1572,19 @@ export function OptionsApp() {
               <Input
                 type="password"
                 autoComplete="new-password"
-                aria-label={lock?.enabled ? "New passcode" : "Passcode"}
-                placeholder={lock?.enabled ? "New passcode" : "At least 4 characters"}
+                aria-label={lock?.enabled ? t("New passcode") : t("Passcode")}
+                placeholder={lock?.enabled ? t("New passcode") : t("At least 4 characters")}
                 className="min-w-0 flex-1"
                 value={newPasscode}
                 onChange={(event) => setNewPasscode(event.target.value)}
               />
               <Button type="submit" variant="outline" disabled={!newPasscode}>
-                {lock?.enabled ? "Change" : "Set passcode"}
+                {lock?.enabled ? t("Change") : t("Set passcode")}
               </Button>
             </form>
             {lock?.enabled ? (
               <Field>
-                <FieldLabel>Lock again after</FieldLabel>
+                <FieldLabel>{t("Lock again after")}</FieldLabel>
                 <ToggleGroup
                   type="single"
                   variant="outline"
@@ -1436,11 +1597,11 @@ export function OptionsApp() {
                     persistToggle({ lockMinutes: minutes }, { ...settings, lockMinutes: minutes })
                   }}
                   className="grid w-full grid-cols-4"
-                  aria-label="Lock again after"
+                  aria-label={t("Lock again after")}
                 >
                   {[1, 5, 10, 30].map((minutes) => (
                     <ToggleGroupItem key={minutes} value={String(minutes)} className="w-full">
-                      {minutes} min
+                      {t("{minutes} min", { minutes })}
                     </ToggleGroupItem>
                   ))}
                 </ToggleGroup>
@@ -1451,10 +1612,10 @@ export function OptionsApp() {
             <CardFooter className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={onLockNow}>
                 <HugeiconsIcon icon={LockIcon} data-icon="inline-start" />
-                Lock now
+                {t("Lock now")}
               </Button>
               <Button variant="ghost" onClick={() => onSetPasscode(true)}>
-                Remove passcode
+                {t("Remove passcode")}
               </Button>
             </CardFooter>
           ) : null}
@@ -1462,20 +1623,21 @@ export function OptionsApp() {
 
         <Card size="sm" className="gap-3 py-3">
           <CardHeader>
-            <CardTitle>Backup</CardTitle>
+            <CardTitle>{t("Backup")}</CardTitle>
             <CardDescription>
-              Save your switches and site lists to a file, or restore them on another browser. Your
-              history is never included.
+              {t(
+                "Save your switches and site lists to a file, or restore them on another browser. Your history is never included.",
+              )}
             </CardDescription>
           </CardHeader>
           <CardFooter className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={onExport}>
               <HugeiconsIcon icon={Download01Icon} data-icon="inline-start" />
-              Export settings
+              {t("Export settings")}
             </Button>
             <Button variant="outline" onClick={() => fileInput.current?.click()}>
               <HugeiconsIcon icon={Upload01Icon} data-icon="inline-start" />
-              Import settings
+              {t("Import settings")}
             </Button>
             <input
               ref={fileInput}
@@ -1498,7 +1660,7 @@ export function OptionsApp() {
                 className="animate-spin"
               />
             ) : null}
-            Save settings
+            {t("Save settings")}
           </Button>
         </div>
 

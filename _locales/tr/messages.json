@@ -1,0 +1,32 @@
+{
+  "extDescription": {
+    "message": "Yetişkin sitelerini ziyarette geçmişten siler, uygunsuz görselleri cihazda bulanıklaştırır — hiçbir şey yüklenmez"
+  },
+  "cmdToggleBlur": {
+    "message": "Medya bulanıklaştırmayı aç veya kapat"
+  },
+  "cmdToggleSiteFilter": {
+    "message": "Geçerli siteyi filtrele veya filtrelemeyi bırak"
+  },
+  "cmdCleanToday": {
+    "message": "Bugünkü eşleşen ziyaretleri kaldır"
+  },
+  "cmdPanic": {
+    "message": "Panik: filtrelenen sekmeleri kapat ve son geçmişi temizle"
+  },
+  "cmdToggleSiteBlur": {
+    "message": "Geçerli site için bulanıklaştırmayı aç veya kapat"
+  },
+  "menuToggleSiteFilter": {
+    "message": "Bu siteyi filtrele veya filtrelemeyi bırak"
+  },
+  "menuToggleSiteBlur": {
+    "message": "Bu site için bulanıklaştırmayı aç veya kapat"
+  },
+  "menuPanic": {
+    "message": "Panik: filtrelenen sekmeleri kapat"
+  },
+  "menuBlurThis": {
+    "message": "Bunu bulanıklaştır"
+  }
+}
